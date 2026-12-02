@@ -202,6 +202,7 @@ class OfflineDiscord(IsolatedAsyncioTestCase):
         labels = [[item["label"] for item in row["components"]] for row in view.to_components()]
         self.assertEqual(labels, [["A1 ◇", "A2", "A3", "A4"], ["B1", "B2", "B3", "B4"],
                                   ["C1", "C2", "C3", "C4"], ["D1", "D2", "D3", "D4"], ["Забрать"]])
+        self.assertTrue(all(item.item.style is discord.ButtonStyle.secondary for item in view.children))
         self.assertTrue(self.button(view, "cell0").item.disabled)
         s = self.f.service.get(s.id)
         end = await self.dispatch(s, "cell15")
