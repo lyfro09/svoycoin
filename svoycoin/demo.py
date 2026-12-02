@@ -54,8 +54,8 @@ def generate(output: Path, *, extras=False):
         config = replace(Config(), db=Path(temp) / "demo.sqlite3", spin_seconds=0)
         service = Service(config, clock=lambda: 1_798_900_000, rng=DemoRandom())
         service.storage.migrate()
-        owner = demo_person("Север 67", "#38432e", "#d4fa51", "moon")
-        other = demo_person("Лиса на крыше", "#793e37", "#eedab9", "signal")
+        owner = demo_person("Север 67", "#353535", "#f2f2f2", "moon")
+        other = demo_person("Лиса на крыше", "#515151", "#f4f4f4", "signal")
         written = []
 
         def write(filename, session):
