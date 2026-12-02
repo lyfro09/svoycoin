@@ -110,7 +110,7 @@ def build_view(s, service, *, account=None):
 
 class BetModal(discord.ui.Modal):
     def __init__(self, session, config):
-        super().__init__(title="Ставка · СВОЙcoin", custom_id=custom_id(session, "submit"), timeout=300)
+        super().__init__(title="Ставка · СВОИ", custom_id=custom_id(session, "submit"), timeout=300)
         self.add_item(discord.ui.Label(
             text=f"Ставка ({config.min_bet}–{config.max_bet})",
             component=discord.ui.TextInput(custom_id="amount", max_length=13,
