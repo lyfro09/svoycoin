@@ -57,7 +57,7 @@ class Storage:
         with self.transaction() as db:
             version = db.execute("PRAGMA user_version").fetchone()[0]
             if version > len(scripts):
-                raise RuntimeError("База создана более новой версией СВОЙcoin.")
+                raise RuntimeError("База создана более новой версией СВОИ.")
             for script in scripts[version:]:
                 next_version = int(script.name.split("_", 1)[0])
                 if next_version != version + 1:
