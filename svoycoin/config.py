@@ -41,6 +41,8 @@ class Config:
                                "max_bet", "game_timeout", "screen_timeout", "proposal_timeout",
                                "mines", "sweep_interval", "spin_seconds")}
         guild = environ.get("DISCORD_GUILD_ID", "").strip()
-        return cls(db=Path(environ.get("SVOYCOIN_DB", str(defaults.db))).expanduser(),
-                   token=environ.get("DISCORD_TOKEN", "").strip(),
+        data_dir = Path(environ.get("DATA_DIR", "").strip() or defaults.db.parent)
+        db = environ.get("SVOYCOIN_DB", "").strip() or data_dir / defaults.db.name
+        token = environ.get("DISCORD_TOKEN", "").strip() or environ.get("DISCORD_BOT_TOKEN", "").strip()
+        return cls(db=Path(db).expanduser(), token=token,
                    guild_id=int(guild) if guild else None, **numbers)
