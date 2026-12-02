@@ -1,5 +1,6 @@
 **
 !requirements.txt
+!main.py
 !svoycoin/
 !svoycoin/**
 !tests/
