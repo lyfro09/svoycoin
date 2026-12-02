@@ -1,0 +1,63 @@
+from dataclasses import replace
+from io import BytesIO
+from unittest import TestCase
+
+from PIL import Image, ImageChops
+
+from svoycoin.render import Canvas, Person, RenderData, render
+
+from .helpers import Fixture
+
+
+class CardRendering(TestCase):
+    def setUp(self):
+        self.f = Fixture()
+        self.addCleanup(self.f.close)
+
+    def render(self, session, owner=None):
+        f = self.f
+        owner = owner or Person("Гость 67")
+        values = RenderData(session, owner, f.balance(), f.config, f.now, account=f.service.account(1, 2))
+        return render(values)
+
+    def test_avatars_balances_and_names_drive_the_png(self):
+        s = self.f.open("hub")
+        palette = Image.new("RGB", (36, 36), "green")
+        buffer = BytesIO()
+        palette.save(buffer, "PNG")
+        baseline = self.render(s)
+        named = self.render(s, Person("Другой ник"))
+        fallback = self.render(s, Person("Гость 67", b"invalid image bytes"))
+        actual_avatar = self.render(s, Person("Гость 67", buffer.getvalue()))
+        self.assertNotEqual(baseline, named)
+        self.assertEqual(baseline, fallback)
+        self.assertNotEqual(baseline, actual_avatar)
+        self.f.open("daily")
+        self.assertNotEqual(baseline, self.render(s))
+        with Image.open(BytesIO(baseline)) as im:
+            self.assertEqual((im.format, im.size), ("PNG", (1080, 720)))
+            self.assertEqual(im.resize((360, 240)).size, (360, 240))
+
+    def test_long_nickname_fits_by_rendered_pixel_width(self):
+        c = Canvas()
+        before = c.image.copy()
+        c.text((40, 100), "ДлинноеИмя" * 20, 45, width=205)
+        self.assertLessEqual(ImageChops.difference(before, c.image).getbbox()[2], 245)
+
+    def test_dealer_hole_card_does_not_change_live_png_but_changes_final(self):
+        f = self.f
+        s = f.act(f.draft("blackjack"), "confirm")
+        changed = replace(s, state=s.state | {"dealer": [s.state["dealer"][0], "AH"]})
+        self.assertEqual(self.render(s), self.render(changed))
+        s = f.act(s, "stand")
+        changed = replace(s, state=s.state | {"dealer": ["QS", "AH"]})
+        self.assertNotEqual(self.render(s), self.render(changed))
+
+    def test_mine_positions_are_hidden_until_final(self):
+        f = self.f
+        s = f.act(f.draft("mines"), "confirm")
+        self.assertEqual(self.render(s), self.render(replace(s, state=s.state | {"mines": [1, 2, 3]})))
+        opened = f.act(s, "cell0")
+        self.assertNotEqual(self.render(s), self.render(opened))
+        s = f.act(opened, "cash")
+        self.assertNotEqual(self.render(s), self.render(replace(s, state=s.state | {"mines": [1, 2, 3]})))
