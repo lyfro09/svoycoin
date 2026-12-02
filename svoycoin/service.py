@@ -1,5 +1,6 @@
 import re
 import time
+from math import ceil
 from random import SystemRandom
 from uuid import uuid4
 
@@ -11,6 +12,7 @@ from .storage import Session, Storage
 NAV = frozenset({"hub", "balance", "daily", "top", "profile", "casino", "marriage"})
 LIVE = frozenset({"active", "spinning"})
 CELL_ACTION = re.compile(r"cell(?:[0-9]|1[0-5])")
+SPIN_UPLOAD_GRACE = 25
 
 
 class Service:
@@ -90,6 +92,8 @@ class Service:
     def _recover(self, db, game, channel, message, now):
         if game.status in LIVE:
             self._resolve_due(db, game, now, allow_unexpired=True)
+        if game.status == "spinning" and self.config.spin_seconds:
+            game.expires_at = max(game.expires_at, now + SPIN_UPLOAD_GRACE)
         game.channel_id, game.message_id = channel, message
         return self.storage.save(db, game, now)
 
@@ -233,7 +237,9 @@ class Service:
             session.state, outcome = rules.start(session.kind, session.stake, session.state,
                                                  self.config.mines, self.rng)
             session.status = "spinning" if session.kind == "roulette" else "active"
-            duration = self.config.spin_seconds if session.status == "spinning" else self.config.game_timeout
+            duration = self.config.game_timeout
+            if session.status == "spinning":
+                duration = SPIN_UPLOAD_GRACE if self.config.spin_seconds else 0
             session.expires_at = now + duration
             if outcome:
                 self._finish(db, session, outcome, now)
@@ -246,7 +252,7 @@ class Service:
             raise UserError("Ставка должна быть целым числом.")
         stake = int(values[0].strip())
         if not self.config.min_bet <= stake <= self.config.max_bet:
-            raise UserError(f"Ставка от {self.config.min_bet} до {self.config.max_bet} СВОЙcoin.")
+            raise UserError(f"Ставка от {self.config.min_bet} до {self.config.max_bet} очков.")
         if exact:
             number = values[1].strip()
             if not re.fullmatch(r"[0-9]{1,2}", number) or int(number) not in rules.WHEEL:
@@ -296,6 +302,18 @@ class Service:
         outcome = rules.timeout(session.kind, session.stake, session.state)
         self._finish(db, session, outcome, now, timed_out=session.status != "spinning")
         return True
+
+    def spin_displayed(self, session):
+        if not self.config.spin_seconds:
+            return session
+        with self.storage.transaction() as db:
+            current = self.storage.get(db, session.id)
+            if (not current or current.status != "spinning" or current.version != session.version
+                    or current.message_id != session.message_id):
+                return None
+            started_at = self.clock()
+            current.expires_at = ceil(started_at + self.config.spin_seconds)
+            return self.storage.save(db, current, int(started_at))
 
     def settle_spin(self, session_id):
         with self.storage.transaction() as db:
