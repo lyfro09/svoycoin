@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 from PIL import Image, ImageDraw
 
 from .config import Config
-from .render import Person, RenderData, render
+from .render import Person, RenderData, render, roulette_gif
 from .service import Service
 
 
@@ -54,19 +54,21 @@ def generate(output: Path, *, extras=False):
         config = replace(Config(), db=Path(temp) / "demo.sqlite3", spin_seconds=0)
         service = Service(config, clock=lambda: 1_798_900_000, rng=DemoRandom())
         service.storage.migrate()
-        owner = demo_person("Север 67", "#353535", "#f2f2f2", "moon")
+        owner = demo_person("Север", "#353535", "#f2f2f2", "moon")
         other = demo_person("Лиса на крыше", "#515151", "#f4f4f4", "signal")
         written = []
 
-        def write(filename, session):
+        def data_for(session):
             account = service.account(1, 67)
             subject = service.account(1, session.state.get("subject", 67))
             pair = other if session.state.get("other") or subject["spouse"] else None
             ranking = [(owner if row["user_id"] == 67 else other, row["balance"])
                        for row in service.economy.leaderboard(1)]
-            data = RenderData(session, owner, account["balance"], config, service.now(), owner, pair, subject, ranking)
+            return RenderData(session, owner, account["balance"], config, service.now(), owner, pair, subject, ranking)
+
+        def write(filename, session):
             path = output / f"{filename}.png"
-            path.write_bytes(render(data))
+            path.write_bytes(render(data_for(session)))
             written.append(path)
 
         def open_screen(kind, message, **kwargs):
@@ -102,6 +104,9 @@ def generate(output: Path, *, extras=False):
         if extras:
             write("бомбочки-итог", s)
         s = game("roulette", 106, ("25", "17"), "number")
+        animation = output / "10-рулетка-анимация.gif"
+        animation.write_bytes(roulette_gif(data_for(s), Config().spin_seconds))
+        written.append(animation)
         if extras:
             write("розыгрыш", s)
         write("07-рулетка-результат", service.settle_spin(s.id))
@@ -117,7 +122,7 @@ def generate(output: Path, *, extras=False):
         if extras:
             s = act(act(s, "settings"), "background", "paper")
             write("настройки", s)
-            for i, kind in enumerate(("balance", "daily", "daily", "top", "casino", "divorce"), 108):
+            for i, kind in enumerate(("balance", "daily", "daily", "top", "casino", "divorce", "marriage"), 108):
                 write(f"{i}-{kind}", open_screen(kind, i))
     return written
 
