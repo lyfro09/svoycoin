@@ -44,6 +44,21 @@ class CardRendering(TestCase):
         c.text((40, 100), "ДлинноеИмя" * 20, 45, width=205)
         self.assertLessEqual(ImageChops.difference(before, c.image).getbbox()[2], 245)
 
+    def test_accents_are_grayscale_and_roulette_keeps_game_colors(self):
+        f = self.f
+        hub = f.open("hub")
+        mines = f.act(f.act(f.draft("mines"), "confirm"), "cell0")
+        for screen in (hub, mines):
+            with self.subTest(screen=screen.kind), Image.open(BytesIO(self.render(screen))) as im:
+                red, green, blue = im.split()
+                self.assertIsNone(ImageChops.difference(red, green).getbbox())
+                self.assertIsNone(ImageChops.difference(green, blue).getbbox())
+        f.act(mines, "cash")
+        wheel = f.act(f.draft("roulette", choice="red"), "confirm")
+        with Image.open(BytesIO(self.render(wheel))) as im:
+            red, green, _ = im.split()
+            self.assertIsNotNone(ImageChops.difference(red, green).getbbox())
+
     def test_dealer_hole_card_does_not_change_live_png_but_changes_final(self):
         f = self.f
         s = f.act(f.draft("blackjack"), "confirm")
