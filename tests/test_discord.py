@@ -1,4 +1,5 @@
 import asyncio
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock
@@ -59,6 +60,7 @@ class FakeInteraction:
             self.content_edits.append(content)
             return
         attachment, = attachments
+        assert attachment.description is None
         self.edits.append((self.source.id, attachment.fp.read(), view))
         attachment.close()
         self.updated.set()
@@ -83,6 +85,17 @@ class OfflineDiscord(IsolatedAsyncioTestCase):
         event = FakeInteraction(self.bot, session.message_id if message is None else message, user=user)
         await self.bot.handle_control(event, custom_id(session, action), values)
         return event
+
+    async def test_confirmation_sends_gif_then_result_in_same_message(self):
+        self.bot.config = replace(self.bot.config, spin_seconds=1)
+        s = self.f.draft("roulette", "25", "number", "0")
+        event = await self.dispatch(s, "confirm")
+        gif, png = event.edits
+        self.assertEqual(gif[0], s.message_id)
+        self.assertTrue(gif[1].startswith(b"GIF89a"))
+        self.png(png, s.message_id)
+        self.assertTrue(all(item.item.disabled for item in gif[2].children))
+        self.assertEqual(self.f.service.get(s.id).result["payout"], 900)
 
     async def test_real_slash_callbacks_and_public_png_followed_by_private_wrong_owner(self):
         event = FakeInteraction(self.bot, 400, slash=True)
