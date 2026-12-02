@@ -1,0 +1,8 @@
+**
+!requirements.txt
+!svoycoin/
+!svoycoin/**
+!tests/
+!tests/**
+**/__pycache__/
+**/*.py[cod]

@@ -1,0 +1,15 @@
+name: svoycoin
+
+services:
+  bot:
+    build: .
+    env_file: .env
+    environment:
+      SVOYCOIN_DB: /data/svoycoin.sqlite3
+    volumes:
+      - coin-data:/data
+    init: true
+    restart: unless-stopped
+
+volumes:
+  coin-data:
