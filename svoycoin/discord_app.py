@@ -8,7 +8,7 @@ from discord import app_commands
 
 from .discord_ui import COMPONENT, BetModal, Control, build_view, modal_values
 from .economy import UserError
-from .render import Person, RenderData, render
+from .render import Person, RenderData, render, roulette_gif
 from .service import Service
 
 LOG = logging.getLogger(__name__)
@@ -82,8 +82,8 @@ class ClubBot(discord.Client):
             people[member.id] = member
         async with self.lock_for(session.message_id):
             shown = await self.present(interaction, session, people, initial=True)
-        if shown and session.status == "spinning":
-            await self.finish_spin(interaction, session, people)
+        if shown and shown.status == "spinning":
+            await self.finish_spin(interaction, shown, people)
 
     async def fail_slash(self, interaction, text):
         try:
@@ -120,9 +120,9 @@ class ClubBot(discord.Client):
                     self.service.apply, session_id, version, "stake" if modal else move, *context,
                     str(interaction.id), values,
                 )
-                await self.present(interaction, session, people)
-            if session.status == "spinning":
-                await self.finish_spin(interaction, session, people)
+                shown = await self.present(interaction, session, people)
+            if shown and shown.status == "spinning":
+                await self.finish_spin(interaction, shown, people)
         except UserError as error:
             await self.private(interaction, str(error))
         except discord.HTTPException:
@@ -156,12 +156,14 @@ class ClubBot(discord.Client):
                 await self.fail_slash(interaction, text)
             else:
                 await self.private(interaction, text)
-            return False
+            return None
         session = latest
         try:
             payload = await self.payload(session, people)
             await interaction.edit_original_response(**payload)
-            return True
+            if session.status == "spinning":
+                return await asyncio.to_thread(self.service.spin_displayed, session)
+            return session
         except discord.HTTPException:
             LOG.warning("Discord не принял обновление сессии %s версии %d", session.id, session.version,
                         exc_info=True)
@@ -172,7 +174,7 @@ class ClubBot(discord.Client):
                 await self.fail_slash(interaction, text)
             else:
                 await self.private(interaction, text)
-            return False
+            return None
 
     async def payload(self, session, people):
         owner_account = await asyncio.to_thread(self.service.account, session.guild_id, session.owner_id)
@@ -192,9 +194,14 @@ class ClubBot(discord.Client):
         data = RenderData(session, persons[session.owner_id], owner_account["balance"], self.config,
                           self.service.now(), persons[subject_id], persons.get(other_id), account,
                           [(persons[row["user_id"]], row["balance"]) for row in leaders])
-        png = await asyncio.to_thread(render, data)
+        if session.status == "spinning" and self.config.spin_seconds:
+            content = await asyncio.to_thread(roulette_gif, data, self.config.spin_seconds)
+            filename = "svoi-roulette.gif"
+        else:
+            content = await asyncio.to_thread(render, data)
+            filename = "svoi.png"
         view = build_view(session, self.service, account=account)
-        attachment = discord.File(BytesIO(png), filename="svoycoin.png", description="Карточка СВОЙcoin")
+        attachment = discord.File(BytesIO(content), filename=filename)
         return {"attachments": [attachment], "view": view}
 
     async def person(self, guild_id, user_id, people):
@@ -244,7 +251,7 @@ def create_bot(config, *, service=None):
     bot = ClubBot(config, service=service)
     tree = bot.tree
 
-    @tree.command(name="экономика", description="Открыть клубную экономику СВОЙcoin")
+    @tree.command(name="экономика", description="Открыть экономику СВОИ")
     @app_commands.guild_only()
     async def economy(interaction: discord.Interaction):
         await bot.slash(interaction, "hub")
