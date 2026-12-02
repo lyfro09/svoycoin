@@ -34,7 +34,7 @@ class Economy:
                AND balance+? >= 0 RETURNING balance""", (delta, guild, user, delta),
         ).fetchone()
         if balance is None:
-            raise UserError("На балансе недостаточно СВОЙcoin.")
+            raise UserError("На балансе недостаточно очков.")
         self._ledger(db, guild, user, key, reason, delta, balance["balance"], now)
         return balance["balance"]
 
