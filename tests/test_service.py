@@ -124,6 +124,22 @@ class Sessions(TestCase):
         self.assertEqual(f.service.settle_spin(s.id).result, final.result)
         self.assertEqual(f.rng.draws, 1)
 
+    def test_roulette_animation_deadline_starts_after_successful_upload(self):
+        f = self.f
+        s = f.act(f.draft("roulette", "25", "number", "0"), "confirm")
+        f.now += f.config.spin_seconds + 1
+        self.assertEqual(f.service.expire(), [])
+        displayed = f.service.spin_displayed(s)
+        self.assertEqual(displayed.expires_at, f.now + f.config.spin_seconds)
+        self.assertIsNone(f.service.spin_displayed(s))
+        f.now = displayed.expires_at - 1
+        self.assertEqual(f.service.expire(), [])
+        f.now += 1
+        expired, = f.service.expire()
+        self.assertEqual(expired.state["landed"], 0)
+        self.assertEqual(expired.result["payout"], 900)
+        self.assertEqual(f.rng.draws, 1)
+
     def test_mines_open_cash_and_duplicate_cell(self):
         f = self.f
         s = f.act(f.draft("mines", "101"), "confirm")
