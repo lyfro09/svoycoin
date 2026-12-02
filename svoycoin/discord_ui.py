@@ -30,14 +30,11 @@ class Control(discord.ui.DynamicItem[discord.ui.Button | discord.ui.Select | dis
 
 def build_view(s, service, *, account=None):
     view = discord.ui.View(timeout=None)
-    primary = discord.ButtonStyle.primary
-    secondary = discord.ButtonStyle.secondary
-    success = discord.ButtonStyle.success
-    danger = discord.ButtonStyle.danger
 
-    def button(action, label, style=secondary, *, row=None, disabled=False):
+    def button(action, label, *, row=None, disabled=False):
         view.add_item(Control(discord.ui.Button(
-            custom_id=custom_id(s, action), label=label, style=style, row=row, disabled=disabled,
+            custom_id=custom_id(s, action), label=label,
+            style=discord.ButtonStyle.secondary, row=row, disabled=disabled,
         )))
 
     def select(action, placeholder, labels, chosen, row):
@@ -52,10 +49,10 @@ def build_view(s, service, *, account=None):
             ("nav_balance", "Баланс"), ("nav_daily", "Ежедневка"), ("nav_top", "Топ"),
             ("nav_profile", "Профиль"), ("nav_marriage", "Брак"), ("nav_casino", "Казино"),
         )):
-            button(action, label, primary if action == "nav_casino" else secondary, row=i // 3)
+            button(action, label, row=i // 3)
     elif s.kind == "casino":
         for key, name in rules.GAMES.items():
-            button(f"game_{key}", name, primary, row=0)
+            button(f"game_{key}", name, row=0)
         if s.state.get("has_last"):
             button("last", "Последняя партия", row=1)
         button("nav_hub", "В хаб", row=1)
@@ -66,31 +63,31 @@ def build_view(s, service, *, account=None):
         button("back", "К профилю", row=2)
     elif s.kind in {"balance", "daily", "profile", "top"}:
         if s.kind == "profile" and s.state["subject"] == s.owner_id:
-            button("settings", "Оформление", primary)
+            button("settings", "Оформление")
         button("nav_hub", "В хаб")
     elif s.kind == "marriage":
         if account["spouse"]:
-            button("divorce", "Развод", danger, row=1)
+            button("divorce", "Развод", row=1)
         else:
             view.add_item(Control(discord.ui.UserSelect(custom_id=custom_id(s, "propose"),
                                                          placeholder="Кому сделать предложение", row=0)))
         button("nav_hub", "В хаб", row=1)
     elif s.kind == "proposal":
-        button("accept", "Принять", success, disabled=s.status == "finished")
-        button("decline", "Отклонить", danger, disabled=s.status == "finished")
+        button("accept", "Принять", disabled=s.status == "finished")
+        button("decline", "Отклонить", disabled=s.status == "finished")
     elif s.kind == "divorce" and "other" in s.state:
-        button("divorce_yes", "Подтвердить развод", danger, disabled=s.status == "finished")
+        button("divorce_yes", "Подтвердить развод", disabled=s.status == "finished")
         button("divorce_no", "Отмена", disabled=s.status == "finished")
     elif s.status == "draft":
         if s.kind in {"coin", "roulette"}:
             labels = rules.SIDES if s.kind == "coin" else rules.ROULETTE_BETS
             select("choose", "Выберите сторону" if s.kind == "coin" else "Вид ставки",
                    labels, s.state.get("choice"), 0)
-        button("stake", "Ввести ставку" if s.stake is None else "Изменить ставку", primary, row=1)
-        button("confirm", "Подтвердить и списать", success, row=1, disabled=not service.draft_ready(s))
+        button("stake", "Ввести ставку" if s.stake is None else "Изменить ставку", row=1)
+        button("confirm", "Подтвердить и списать", row=1, disabled=not service.draft_ready(s))
         button("nav_casino", "К играм", row=1)
     elif s.kind == "coin":
-        button("flip", "Бросить", primary, disabled=s.status == "finished")
+        button("flip", "Бросить", disabled=s.status == "finished")
     elif s.kind == "roulette":
         button("settle", "Выпало" if s.status == "finished" else "Розыгрыш", disabled=True)
     elif s.kind == "mines":
@@ -102,11 +99,11 @@ def build_view(s, service, *, account=None):
                 label += " ◇"
             elif finished and i in s.state.get("mines", []):
                 label += " ×"
-            button(f"cell{i}", label, success if i in opened else secondary, row=i // 4,
+            button(f"cell{i}", label, row=i // 4,
                    disabled=finished or i in opened)
-        button("cash", "Забрать", success, row=4, disabled=finished or not opened)
+        button("cash", "Забрать", row=4, disabled=finished or not opened)
     elif s.kind == "blackjack":
-        button("hit", "Взять", primary, disabled=s.status == "finished")
+        button("hit", "Взять", disabled=s.status == "finished")
         button("stand", "Стоп", disabled=s.status == "finished")
     return view if view.children else None
 
