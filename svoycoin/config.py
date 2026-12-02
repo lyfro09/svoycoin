@@ -16,7 +16,7 @@ class Config:
     proposal_timeout: int = 600
     mines: int = 3
     sweep_interval: int = 15
-    spin_seconds: int = 2
+    spin_seconds: int = 3
     token: str = ""
     guild_id: int | None = None
 
