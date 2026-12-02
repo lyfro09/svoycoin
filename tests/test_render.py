@@ -4,7 +4,8 @@ from unittest import TestCase
 
 from PIL import Image, ImageChops
 
-from svoycoin.render import Canvas, Person, RenderData, render
+from svoycoin import rules
+from svoycoin.render import Canvas, Person, RenderData, render, roulette_gif, wheel_stop_angle
 
 from .helpers import Fixture
 
@@ -58,6 +59,28 @@ class CardRendering(TestCase):
         with Image.open(BytesIO(self.render(wheel))) as im:
             red, green, _ = im.split()
             self.assertIsNotNone(ImageChops.difference(red, green).getbbox())
+
+    def test_roulette_animation_stops_on_stored_pocket(self):
+        f = self.f
+        f.rng.number = 32
+        screen = f.act(f.draft("roulette", choice="red"), "confirm")
+        for i, number in enumerate(rules.WHEEL):
+            angle = wheel_stop_angle(number) + i * 360 / len(rules.WHEEL)
+            self.assertAlmostEqual((angle + 180) % 360 - 180, 0)
+        data = RenderData(screen, Person("Гость"), f.balance(), f.config, f.now)
+        f.rng.number = 17
+        with Image.open(BytesIO(roulette_gif(data, 1))) as animation:
+            self.assertEqual(animation.format, "GIF")
+            self.assertGreater(animation.n_frames, 8)
+            self.assertNotIn("loop", animation.info)
+            first = animation.convert("RGB")
+            animation.seek(animation.n_frames - 1)
+            last = animation.convert("RGB")
+            for frame, green_pocket in ((first, True), (last, False)):
+                pixels = (frame.getpixel((x, y)) for x in range(222, 234) for y in range(103, 140))
+                colored = sum(g > r + 18 if green_pocket else r > g + 18 for r, g, _ in pixels)
+                self.assertGreater(colored, 100)
+        self.assertEqual(f.rng.draws, 1)
 
     def test_dealer_hole_card_does_not_change_live_png_but_changes_final(self):
         f = self.f
