@@ -170,3 +170,6 @@ input[type=checkbox]:checked::after { left:19px; background:#123021; }
   .directory-row { gap:8px; }
   .directory-row-action { font-size:11px; }
 }
+#login-instruction { max-width: 46ch; }
+#login-instruction code { color: var(--mint); background: #19372b; padding: 2px 6px; border-radius: 4px; }
+#login-error { color: var(--amber); }

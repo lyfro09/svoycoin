@@ -89,3 +89,28 @@ class DashboardHTTPTests(IsolatedAsyncioTestCase):
         self.assertEqual(response.status, 200)
         response = await self.client.get(target + "?q=друзья", headers=self.auth)
         self.assertEqual([role["id"] for role in (await response.json())["items"]], ["101"])
+
+
+    async def test_private_discord_link_exchanges_once_and_permissions_are_rechecked(self):
+        guild = SimpleNamespace(id=100)
+        self.panel.bot.guilds = [guild]
+        self.panel.bot.http = SimpleNamespace(
+            get_guild=AsyncMock(return_value={"name": "First", "owner_id": "10"}),
+            get_member=AsyncMock(return_value={"user": {"id": "10"}, "roles": []}),
+            get_roles=AsyncMock(return_value=[]),
+        )
+        user = SimpleNamespace(id=10, name="owner", global_name=None, avatar=None)
+        link = self.panel.private_login(user)
+        code = link.split("#login=")[1]
+        exchange = await self.client.post("/auth/code", headers={"Origin": self.origin}, json={"code": code})
+        self.assertEqual(exchange.status, 200)
+        self.assertTrue(exchange.cookies["svoi_dashboard"]["httponly"])
+        self.assertTrue(exchange.cookies["svoi_dashboard"]["secure"])
+        replay = await self.client.post("/auth/code", headers={"Origin": self.origin}, json={"code": code})
+        self.assertEqual(replay.status, 401)
+        browser = {"Cookie": "svoi_dashboard=" + exchange.cookies["svoi_dashboard"].value}
+        response = await self.client.get("/api/servers", headers=browser)
+        self.assertEqual([server["id"] for server in (await response.json())["servers"]], ["100"])
+        self.panel.bot.http.get_guild.return_value["owner_id"] = "20"
+        response = await self.client.get("/api/servers", headers=browser)
+        self.assertEqual((await response.json())["servers"], [])

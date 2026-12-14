@@ -18,7 +18,7 @@ import discord
 from discord import Permissions
 from discord.http import HTTPClient
 
-from .directory import Directory, DirectoryError, snowflake
+from .directory import Directory, DirectoryError, has_permission, roles_for, snowflake
 
 from .panel_settings import APPLICATION_FIELDS, ECONOMY_FIELDS, SNOWFLAKE, PanelSettings, SettingsConflict
 
@@ -50,7 +50,7 @@ class PanelConfig:
             raise ValueError("PANEL_PUBLIC_URL должен быть HTTPS-адресом панели без пути.")
         client_id = environ.get("PANEL_DISCORD_CLIENT_ID", "")
         client_secret = environ.get("PANEL_DISCORD_CLIENT_SECRET", "")
-        if not SNOWFLAKE.fullmatch(client_id) or not client_secret:
+        if (client_id or client_secret) and (not SNOWFLAKE.fullmatch(client_id) or not client_secret):
             raise ValueError("Для панели нужны PANEL_DISCORD_CLIENT_ID и PANEL_DISCORD_CLIENT_SECRET.")
         key = environ.get("PANEL_AGENT_KEY", "")
         if key and (len(key) < 32 or not key.isascii()):
@@ -73,12 +73,15 @@ class Panel:
         self.directory_retry = 0
         self.sessions = {}
         self.states = {}
+        self.login_codes = {}
         self.applications = {}
         self.agent_seen = 0
         self.app = web.Application(client_max_size=512 * 1024, middlewares=[self.security])
         self.app.add_routes([
             web.get("/", self.index),
             web.get("/login", self.login),
+            web.get("/api/login", self.login_method),
+            web.post("/auth/code", self.exchange_code),
             web.get("/auth/discord", self.callback),
             web.post("/logout", self.logout),
             web.get("/api/servers", self.servers),
@@ -152,8 +155,46 @@ class Panel:
         response.set_cookie(name, value, secure=not self.config.demo,
                             httponly=True, samesite="Lax", max_age=age, path="/")
 
+    async def login_method(self, request):
+        return web.json_response({"oauth": bool(self.config.client_id)})
+
+    def private_login(self, user):
+        now = time()
+        self.login_codes = {code: entry for code, entry in self.login_codes.items()
+                            if entry[1] > now and entry[0]["id"] != str(user.id)}
+        if len(self.login_codes) >= 500:
+            return None
+        token = secrets.token_urlsafe(32)
+        user_data = {"id": str(user.id), "username": user.name,
+                     "global_name": user.global_name, "avatar": user.avatar.key if user.avatar else None}
+        self.login_codes[token] = (user_data, now + 180)
+        return f"{self.config.origin}/#login={token}"
+
+    def new_session(self, request, response, user, age, token=None):
+        self.sessions.pop(request.cookies.get(SESSION), None)
+        self.sessions = {key: value for key, value in self.sessions.items() if value["until"] > time()}
+        if len(self.sessions) >= 500:
+            raise web.HTTPTooManyRequests()
+        session_id = secrets.token_urlsafe(32)
+        self.sessions[session_id] = {"user": user, "token": token, "until": time() + age}
+        self.cookie(response, SESSION, session_id, age)
+        return response
+
+    async def exchange_code(self, request):
+        try:
+            values = await request.json()
+            code = values.get("code") if isinstance(values, dict) else None
+        except ValueError:
+            code = None
+        if not isinstance(code, str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}", code):
+            raise web.HTTPUnauthorized(text="Открой личную ссылку из команды /панель заново.")
+        entry = self.login_codes.pop(code, None)
+        if not entry or entry[1] <= time():
+            raise web.HTTPUnauthorized(text="Ссылка истекла или уже использована. Введи /панель заново.")
+        return self.new_session(request, web.json_response({}), entry[0], 8 * 3600)
+
     async def login(self, request):
-        if self.config.demo:
+        if self.config.demo or not self.config.client_id:
             raise web.HTTPFound("/")
         self.states = {value: until for value, until in self.states.items() if until > time()}
         if len(self.states) >= 500:
@@ -169,6 +210,8 @@ class Panel:
         return response
 
     async def callback(self, request):
+        if not self.config.client_id:
+            raise web.HTTPNotFound()
         state = request.query.get("state", "")
         if not state or state != request.cookies.get("svoi_state") or self.states.pop(state, 0) <= time():
             raise web.HTTPBadRequest(text="Срок входа истёк. Вернитесь на главную и войдите снова.")
@@ -183,18 +226,10 @@ class Panel:
                 raise web.HTTPBadRequest(text="Discord не подтвердил вход. Попробуйте ещё раз.")
             token = await response.json()
         user = await self.discord(token["access_token"], "/users/@me")
-        old_session = request.cookies.get(SESSION)
-        self.sessions.pop(old_session, None)
-        self.sessions = {key: value for key, value in self.sessions.items() if value["until"] > time()}
-        if len(self.sessions) >= 500:
-            raise web.HTTPTooManyRequests()
-        session_id = secrets.token_urlsafe(32)
-        age = min(8 * 3600, int(token["expires_in"]))
-        self.sessions[session_id] = {"user": user, "token": token["access_token"], "until": time() + age}
         response = web.HTTPFound("/")
         response.del_cookie("svoi_state")
-        self.cookie(response, SESSION, session_id, age)
-        return response
+        return self.new_session(request, response, user, min(8 * 3600, int(token["expires_in"])),
+                                token["access_token"])
 
     async def logout(self, request):
         self.sessions.pop(request.cookies.get(SESSION), None)
@@ -211,6 +246,40 @@ class Panel:
                 raise web.HTTPServiceUnavailable(text="Discord временно не отвечает.")
             return await response.json()
 
+    async def discord_grants(self, user_id, guild_id=None):
+        if guild_id:
+            candidates = {int(guild_id)}
+        else:
+            candidates = {guild.id for guild in self.bot.guilds} | {int(guild) for guild in self.applications}
+        alt = await self.secondary_directory_bot() if self.config.directory_token else None
+        limit = asyncio.Semaphore(5)
+
+        async def lookup(target):
+            cached = self.bot.get_guild(target)
+            http = self.bot.http if cached is not None else alt[0] if alt and str(target) in self.applications else None
+            if http is None:
+                return None
+            async with limit:
+                try:
+                    record, member, roles = await asyncio.gather(
+                        http.get_guild(target, with_counts=False), http.get_member(target, int(user_id)),
+                        http.get_roles(target))
+                    owner_id, name, icon = record["owner_id"], record["name"], record.get("icon")
+                except (discord.NotFound, discord.Forbidden):
+                    return None
+            role_set = roles_for(member, roles, str(target))
+            owner = owner_id == user_id
+            admin = has_permission(role_set, Permissions.administrator.flag)
+            manager = has_permission(role_set, Permissions.manage_guild.flag)
+            if owner or manager:
+                permissions = (Permissions.administrator.flag if admin else 0) | (Permissions.manage_guild.flag if manager else 0)
+                return str(target), {"owner": owner, "name": name, "icon": icon, "permissions": permissions}
+            return None
+
+        async with asyncio.timeout(18):
+            grants = await asyncio.gather(*(lookup(target) for target in candidates))
+        return dict(entry for entry in grants if entry is not None)
+
     async def access(self, request):
         if self.config.demo:
             return {"id": "127001", "username": "lyfro", "global_name": "lyfro"}, {
@@ -220,6 +289,9 @@ class Panel:
         session = self.sessions.get(request.cookies.get(SESSION))
         if not session or session["until"] <= time():
             raise web.HTTPUnauthorized(text="Войдите через Discord.")
+        if session["token"] is None:
+            allowed = await self.discord_grants(session["user"]["id"], request.match_info.get("guild"))
+            return session["user"], allowed
         entries = await self.discord(session["token"], "/users/@me/guilds?limit=200")
         allowed = {entry["id"]: entry for entry in entries if entry["owner"] or (
             int(entry["permissions"]) & (Permissions.administrator.flag | Permissions.manage_guild.flag))}

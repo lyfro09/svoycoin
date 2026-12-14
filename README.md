@@ -122,12 +122,11 @@ python -m svoycoin.demo --out ../previews
 1. У проекта **СВОЯ ЭКОНОМИКА** включите HTTPS-домен и направьте его на порт
    приложения, обычно `3000`. Укажите адрес в `PANEL_PUBLIC_URL` без пути.
    Убедитесь, что путь к SQLite указывает на постоянный диск, например `/app/data`.
-2. В Discord Developer Portal добавьте Redirect URI
-   `https://<домен>/auth/discord` в разделе **OAuth2** приложения.
-   Пропишите Application ID и OAuth2 Client Secret в переменные
-   `PANEL_DISCORD_CLIENT_ID` и `PANEL_DISCORD_CLIENT_SECRET` проекта экономики.
-   Доступ к управлению проверяется по правам **Управление сервером** или
-   **Администратор** в Discord при каждой записи.
+2. После запуска откройте Discord, вызовите `/панель` и перейдите по личной
+   одноразовой ссылке. Бот проверяет права пользователя при каждом запросе.
+   Для дополнительного входа через кнопку OAuth2 задайте
+   `PANEL_DISCORD_CLIENT_ID` и `PANEL_DISCORD_CLIENT_SECRET` и добавьте Redirect URI
+   `https://<домен>/auth/discord` в Discord Developer Portal.
 3. Сгенерируйте ключ интеграции, например `openssl rand -hex 32`. Укажите его в
    `PANEL_AGENT_KEY` обоих проектов. У Антикраша также задайте `SVOI_PANEL_URL`,
    равный адресу сайта. Перезапустите оба проекта после первой настройки

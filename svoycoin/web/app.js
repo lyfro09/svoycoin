@@ -261,6 +261,19 @@ window.addEventListener('beforeunload', event => {
   if (Object.keys(state.patch).length) event.preventDefault();
 });
 async function start() {
+  const code = new URLSearchParams(location.hash.slice(1)).get('login');
+  if (code) {
+    history.replaceState(null, '', location.pathname + location.search);
+    try {
+      await api('/auth/code', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code }),
+      });
+    } catch (error) {
+      el('login-error').textContent = error.message;
+      el('login-error').hidden = false;
+    }
+  }
   try {
     const data = await api('/api/servers');
     Object.assign(state, { servers: data.servers, archive: data.archive });
@@ -296,7 +309,11 @@ async function start() {
       }
     }, 5000);
   } catch (error) {
-    if (error.status === 401) el('login').hidden = false;
+    if (error.status === 401) {
+      el('login').hidden = false;
+      const method = await api('/api/login').catch(() => ({}));
+      el('login-oauth').hidden = !method.oauth;
+    }
     else {
       el('startup').textContent = error.message;
       return;

@@ -37,6 +37,10 @@ class ClubBot(discord.Client):
         except Exception:
             self.panel = None
             LOG.exception("Панель СВОИ не запущена. Проверьте конфигурацию.")
+        if self.panel and self.tree.get_command("панель") is None:
+            self.tree.add_command(app_commands.Command(
+                name="панель", description="Получить личную ссылку на панель СВОИ",
+                callback=self.panel_login))
         backlog = await asyncio.to_thread(self.service.expire)
         self.add_dynamic_items(Control, Join)
         if self.config.guild_id:
@@ -48,6 +52,23 @@ class ClubBot(discord.Client):
         LOG.info("СВОИ: команды /розыгрыш и /рерол синхронизированы")
         self.giveaway_task = asyncio.create_task(self.giveaways.run(), name="svoycoin-giveaways")
         self.sweeper = asyncio.create_task(self.expiry_loop(backlog), name="svoycoin-expiry")
+
+    @app_commands.guild_only()
+    @app_commands.default_permissions(manage_guild=True)
+    async def panel_login(self, interaction: discord.Interaction):
+        if not self.panel or not interaction.guild_id or not (
+            interaction.permissions.manage_guild or interaction.permissions.administrator
+        ):
+            await self.private(interaction, "Для входа в панель нужны права управления сервером.")
+            return
+        link = self.panel.private_login(interaction.user)
+        if not link:
+            await self.private(interaction, "Слишком много запросов. Попробуйте через несколько минут.")
+            return
+        view = discord.ui.View()
+        view.add_item(discord.ui.Button(label="Открыть панель СВОИ", url=link))
+        await interaction.response.send_message(
+            "Личная ссылка действует три минуты и открывается один раз.", view=view, ephemeral=True)
 
     async def close(self):
         jobs = [job for job in (self.sweeper, self.giveaway_task) if job]
