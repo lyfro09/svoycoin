@@ -11,6 +11,7 @@ PAGE_SIZE = 50
 CHANNEL_TYPES = {0, 2, 4, 5, 13, 15, 16}
 THREAD_TYPES = {10, 11, 12}
 TEXT_TYPES = {0, 5, 15, 16}
+SLOWMODE_TYPES = {0, 2, 13, 15, 16} | THREAD_TYPES
 
 
 class DirectoryError(ValueError):
@@ -115,7 +116,7 @@ class Directory:
 
     def channel_item(self, item):
         return {key: item.get(key) for key in ("id", "name", "type", "parent_id", "topic", "position",
-                                               "rate_limit_per_user")} | {
+                                               "rate_limit_per_user", "user_limit")} | {
             "editable": item["type"] in CHANNEL_TYPES | THREAD_TYPES and has_permission(
                 self.bot_roles, discord.Permissions.manage_threads.flag if item["type"] in THREAD_TYPES
                 else discord.Permissions.manage_channels.flag),
@@ -212,7 +213,7 @@ class Directory:
         return await self.http.edit_role(guild, int(target), reason=self.reason, **fields)
 
     async def update_channel(self, target, payload):
-        fields = json_fields(payload, {"name", "topic", "parent_id", "rate_limit_per_user", "type"})
+        fields = json_fields(payload, {"name", "topic", "parent_id", "rate_limit_per_user", "user_limit", "type"})
         new = target == "new"
         guild = int(self.guild_id)
         if new:
@@ -232,16 +233,19 @@ class Directory:
             raise DirectoryError("Боту не хватает прав на управление каналом.", 403)
         if "name" in fields:
             fields["name"] = text_field(fields["name"], 100, "Название канала")
-            if len(fields["name"]) < 2:
-                raise DirectoryError("Название канала должно содержать хотя бы два символа.")
         if "topic" in fields:
             if channel_type not in TEXT_TYPES:
                 raise DirectoryError("Тема доступна для текстовых каналов и форумов.")
-            fields["topic"] = text_field(fields["topic"], 1024, "Тема", allow_empty=True)
+            fields["topic"] = text_field(fields["topic"], 4096 if channel_type in {15, 16} else 1024, "Тема", allow_empty=True)
         if "rate_limit_per_user" in fields:
             value = fields["rate_limit_per_user"]
-            if channel_type not in TEXT_TYPES | THREAD_TYPES or type(value) is not int or not 0 <= value <= 21600:
+            if channel_type not in SLOWMODE_TYPES or type(value) is not int or not 0 <= value <= 21600:
                 raise DirectoryError("Медленный режим задаётся в секундах от 0 до 21600.")
+        if "user_limit" in fields:
+            value = fields["user_limit"]
+            maximum = 10000 if channel_type == 13 else 99
+            if channel_type not in {2, 13} or type(value) is not int or not 0 <= value <= maximum:
+                raise DirectoryError(f"Допустимый лимит участников от 0 до {maximum}.")
         if "parent_id" in fields:
             parent = fields["parent_id"]
             if channel_type in THREAD_TYPES | {4}:

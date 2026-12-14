@@ -33,6 +33,10 @@ class DirectoryRulesTests(IsolatedAsyncioTestCase):
     async def test_channel_category_and_cross_guild_guard(self):
         await self.directory.update("channels", "211", {"parent_id": "213", "topic": "Тест"})
         self.assertEqual((await self.http.get_channel(211))["topic"], "Тест")
+        await self.directory.update("channels", "202", {"name": "А", "user_limit": 50})
+        self.assertEqual((await self.http.get_channel(202))["user_limit"], 50)
+        with self.assertRaises(DirectoryError):
+            await self.directory.update("channels", "211", {"user_limit": 50})
         with self.assertRaises(DirectoryError):
             await self.directory.update("channels", "211", {"parent_id": "212"})
         other = await Directory.open(self.http, "127999", "201", "127001", edit=True)

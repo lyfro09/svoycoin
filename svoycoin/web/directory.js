@@ -10,6 +10,7 @@ const channelTypes = {
 };
 const thread = type => [10, 11, 12].includes(type);
 const textChannel = type => [0, 5, 15, 16].includes(type);
+const slowMode = type => [0, 2, 13, 15, 16].includes(type) || thread(type);
 const el = id => document.getElementById(id);
 function node(tag, label, cls) {
   const item = document.createElement(tag);
@@ -162,9 +163,12 @@ export function createDirectory(api) {
         choices: [['', 'Без категории'], ...state.data.categories.map(category => [category.id, category.name])],
         disabled: !editable,
       });
-      if (textChannel(type)) field('topic', 'Тема', item?.topic, { multiline: true, limit: 1024, disabled: !editable });
-      if (textChannel(type) || thread(type)) field('rate_limit_per_user', 'Медленный режим, сек.', item?.rate_limit_per_user || 0, {
+      if (textChannel(type)) field('topic', 'Тема', item?.topic, { multiline: true, limit: [15, 16].includes(type) ? 4096 : 1024, disabled: !editable });
+      if (slowMode(type)) field('rate_limit_per_user', 'Медленный режим, сек.', item?.rate_limit_per_user || 0, {
         type: 'number', max: 21600, disabled: !editable,
+      });
+      if ([2, 13].includes(type)) field('user_limit', 'Лимит участников (0 без лимита)', item?.user_limit || 0, {
+        type: 'number', max: type === 13 ? 10000 : 99, disabled: !editable,
       });
     } else {
       field('nick', 'Никнейм на сервере', item.nick, { limit: 32, disabled: !item.can_nick });
