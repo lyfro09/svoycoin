@@ -7,6 +7,7 @@ from uuid import uuid4
 from . import rules
 from .economy import Economy, UserError
 from .marriages import Marriages
+from .panel_settings import economy_config
 from .storage import Session, Storage
 
 NAV = frozenset({"hub", "balance", "daily", "top", "profile", "casino", "marriage"})
@@ -24,6 +25,10 @@ class Service:
         self.clock = clock
         self.rng = rng if rng is not None else SystemRandom()
 
+    def guild_config(self, guild):
+        with self.storage.connect() as db:
+            return economy_config(db, guild, self.config)
+
     def now(self):
         return int(self.clock())
 
@@ -35,10 +40,10 @@ class Service:
                 if active:
                     return self._recover(db, active, channel, message, now)
             screen = Session(uuid4().hex, guild, user, kind, None, "screen", 0, {}, None,
-                             now + self.config.screen_timeout, channel, message, now)
+                             now + economy_config(db, guild, self.config).screen_timeout, channel, message, now)
             self._populate(db, screen, kind, operation, now, other)
             if kind == "proposal":
-                self._prepare_proposal(screen, other, now)
+                self._prepare_proposal(db, screen, other, now)
             if kind == "divorce":
                 self._prepare_divorce(db, screen, now)
             self.storage.insert(db, screen)
@@ -58,11 +63,11 @@ class Service:
             session.state["has_last"] = bool(self._find_game(db, session.guild_id, session.owner_id, live=False))
         self.economy.wallet(db, session.guild_id, session.owner_id, now)
 
-    def _prepare_proposal(self, session, recipient, now):
+    def _prepare_proposal(self, db, session, recipient, now):
         if recipient is None:
             raise UserError("Выберите участника сервера.")
         session.kind = "proposal"
-        session.expires_at = now + self.config.proposal_timeout
+        session.expires_at = now + economy_config(db, session.guild_id, self.config).proposal_timeout
         session.state = {"other": recipient}
 
     def _prepare_divorce(self, db, session, now):
@@ -92,7 +97,7 @@ class Service:
     def _recover(self, db, game, channel, message, now):
         if game.status in LIVE:
             self._resolve_due(db, game, now, allow_unexpired=True)
-        if game.status == "spinning" and self.config.spin_seconds:
+        if game.status == "spinning" and economy_config(db, game.guild_id, self.config).spin_seconds:
             game.expires_at = max(game.expires_at, now + SPIN_UPLOAD_GRACE)
         game.channel_id, game.message_id = channel, message
         return self.storage.save(db, game, now)
@@ -108,7 +113,7 @@ class Service:
                              (guild, user)).fetchone()
             stats = db.execute("SELECT game, played, won FROM game_stats WHERE guild_id=? AND user_id=?",
                                (guild, user)).fetchall()
-            return {"balance": row["balance"] if row else self.config.start_balance,
+            return {"balance": row["balance"] if row else economy_config(db, guild, self.config).start_balance,
                     "stats": {item["game"]: dict(item) for item in stats},
                     "style": self.economy.style(db, guild, user),
                     "spouse": self.marriages.spouse(db, guild, user)}
@@ -192,7 +197,7 @@ class Service:
                 if len(values) != 2 or type(values[0]) is not int or type(values[1]) is not bool:
                     raise UserError("Выберите участника сервера.")
                 recipient, is_bot = values
-                self._prepare_proposal(session, recipient, now)
+                self._prepare_proposal(db, session, recipient, now)
                 self.marriages.propose(db, session, recipient, is_bot)
             elif move == "divorce":
                 self._prepare_divorce(db, session, now)
@@ -201,7 +206,7 @@ class Service:
             else:
                 self._play(db, session, move, now)
             if session.status in {"screen", "draft"} and session.kind != "proposal":
-                session.expires_at = now + self.config.screen_timeout
+                session.expires_at = now + economy_config(db, guild, self.config).screen_timeout
             return self.storage.save(db, session, now)
 
     @staticmethod
@@ -228,31 +233,35 @@ class Service:
                 raise UserError("Выберите ставку из списка.")
             session.state["choice"] = choice
         elif move == "stake":
-            self._store_bet(session, values)
+            self._store_bet(db, session, values)
         elif move == "confirm":
             guild, user = session.guild_id, session.owner_id
             if self._find_game(db, guild, user, live=True):
                 raise UserError("У вас уже есть партия. Откройте /казино.")
+            config = economy_config(db, guild, self.config)
             self.economy.apply(db, guild, user, f"bet:{session.id}", "bet", -session.stake, now)
             session.state, outcome = rules.start(session.kind, session.stake, session.state,
-                                                 self.config.mines, self.rng)
+                                                 config.mines, self.rng)
             session.status = "spinning" if session.kind == "roulette" else "active"
-            duration = self.config.game_timeout
             if session.status == "spinning":
-                duration = SPIN_UPLOAD_GRACE if self.config.spin_seconds else 0
+                session.state["animation_seconds"] = config.spin_seconds
+            duration = config.game_timeout
+            if session.status == "spinning":
+                duration = SPIN_UPLOAD_GRACE if config.spin_seconds else 0
             session.expires_at = now + duration
             if outcome:
                 self._finish(db, session, outcome, now)
 
-    def _store_bet(self, session, values):
+    def _store_bet(self, db, session, values):
         exact = session.kind == "roulette" and session.state.get("choice") == "number"
         if len(values) != (2 if exact else 1):
             raise UserError("Проверьте поля ставки.")
         if not re.fullmatch(r"[0-9]{1,13}", values[0].strip()):
             raise UserError("Ставка должна быть целым числом.")
         stake = int(values[0].strip())
-        if not self.config.min_bet <= stake <= self.config.max_bet:
-            raise UserError(f"Ставка от {self.config.min_bet} до {self.config.max_bet} очков.")
+        config = economy_config(db, session.guild_id, self.config)
+        if not config.min_bet <= stake <= config.max_bet:
+            raise UserError(f"Ставка от {config.min_bet} до {config.max_bet} очков.")
         if exact:
             number = values[1].strip()
             if not re.fullmatch(r"[0-9]{1,2}", number) or int(number) not in rules.WHEEL:
@@ -273,7 +282,7 @@ class Service:
         if outcome:
             self._finish(db, session, outcome, now)
         else:
-            session.expires_at = now + self.config.game_timeout
+            session.expires_at = now + economy_config(db, session.guild_id, self.config).game_timeout
 
     def _finish(self, db, session, outcome, now, *, timed_out=False):
         guild, user = session.guild_id, session.owner_id
@@ -303,8 +312,10 @@ class Service:
         self._finish(db, session, outcome, now, timed_out=session.status != "spinning")
         return True
 
-    def spin_displayed(self, session):
-        if not self.config.spin_seconds:
+    def spin_displayed(self, session, duration=None):
+        if duration is None:
+            duration = self.guild_config(session.guild_id).spin_seconds
+        if not duration:
             return session
         with self.storage.transaction() as db:
             current = self.storage.get(db, session.id)
@@ -312,7 +323,7 @@ class Service:
                     or current.message_id != session.message_id):
                 return None
             started_at = self.clock()
-            current.expires_at = ceil(started_at + self.config.spin_seconds)
+            current.expires_at = ceil(started_at + duration)
             return self.storage.save(db, current, int(started_at))
 
     def settle_spin(self, session_id):

@@ -6,6 +6,7 @@ import aiohttp
 import discord
 from discord import app_commands
 
+from .panel import Panel, PanelConfig
 from .discord_ui import COMPONENT, BetModal, Control, build_view, modal_values
 from .economy import UserError
 from .giveaway_ui import GiveawayController, Join, register_giveaways
@@ -25,9 +26,17 @@ class ClubBot(discord.Client):
         self.giveaways = GiveawayController(self)
         self.giveaway_task = None
         self.sweeper = None
+        self.panel = None
 
     async def setup_hook(self):
         await asyncio.to_thread(self.service.storage.migrate)
+        try:
+            if panel_config := PanelConfig.from_env():
+                self.panel = Panel(self, panel_config)
+                await self.panel.start()
+        except Exception:
+            self.panel = None
+            LOG.exception("Панель СВОИ не запущена. Проверьте конфигурацию.")
         backlog = await asyncio.to_thread(self.service.expire)
         self.add_dynamic_items(Control, Join)
         if self.config.guild_id:
@@ -45,6 +54,9 @@ class ClubBot(discord.Client):
         for job in jobs:
             job.cancel()
         await asyncio.gather(*jobs, return_exceptions=True)
+        if self.panel:
+            await self.panel.close()
+            self.panel = None
         await super().close()
 
     def lock_for(self, message):
@@ -117,7 +129,8 @@ class ClubBot(discord.Client):
         try:
             if move == "stake":
                 session = await asyncio.to_thread(self.service.check, session_id, version, move, *context)
-                await interaction.response.send_modal(BetModal(session, self.config))
+                config = await asyncio.to_thread(self.service.guild_config, session.guild_id)
+                await interaction.response.send_modal(BetModal(session, config))
                 return
             await interaction.response.defer(thinking=False)
             people = {interaction.user.id: interaction.user}
@@ -165,10 +178,12 @@ class ClubBot(discord.Client):
             return None
         session = latest
         try:
-            payload = await self.payload(session, people)
+            config = await asyncio.to_thread(self.service.guild_config, session.guild_id)
+            payload = await self.payload(session, people, config=config)
             await interaction.edit_original_response(**payload)
             if session.status == "spinning":
-                return await asyncio.to_thread(self.service.spin_displayed, session)
+                duration = session.state.get("animation_seconds", config.spin_seconds)
+                return await asyncio.to_thread(self.service.spin_displayed, session, duration)
             return session
         except discord.HTTPException:
             LOG.warning("Discord не принял обновление сессии %s версии %d", session.id, session.version,
@@ -182,7 +197,9 @@ class ClubBot(discord.Client):
                 await self.private(interaction, text)
             return None
 
-    async def payload(self, session, people):
+    async def payload(self, session, people, *, config=None):
+        if config is None:
+            config = await asyncio.to_thread(self.service.guild_config, session.guild_id)
         owner_account = await asyncio.to_thread(self.service.account, session.guild_id, session.owner_id)
         subject_id = session.state.get("subject", session.owner_id)
         account = owner_account
@@ -197,11 +214,12 @@ class ClubBot(discord.Client):
         ids = sorted(ids)
         resolved = await asyncio.gather(*(self.person(session.guild_id, user, people) for user in ids))
         persons = dict(zip(ids, resolved))
-        data = RenderData(session, persons[session.owner_id], owner_account["balance"], self.config,
+        data = RenderData(session, persons[session.owner_id], owner_account["balance"], config,
                           self.service.now(), persons[subject_id], persons.get(other_id), account,
                           [(persons[row["user_id"]], row["balance"]) for row in leaders])
-        if session.status == "spinning" and self.config.spin_seconds:
-            content = await asyncio.to_thread(roulette_gif, data, self.config.spin_seconds)
+        duration = session.state.get("animation_seconds", config.spin_seconds)
+        if session.status == "spinning" and duration:
+            content = await asyncio.to_thread(roulette_gif, data, duration)
             filename = "svoi-roulette.gif"
         else:
             content = await asyncio.to_thread(render, data)

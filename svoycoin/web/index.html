@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0c1411">
+  <title>СВОИ · Управление ботами</title>
+  <link rel="icon" href="/economy.png">
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="/"><img src="/economy.png" alt=""><b>СВОИ</b><span>Панель ботов</span></a>
+    <div id="account"></div>
+  </header>
+  <div id="login" hidden>
+    <main class="welcome">
+      <div>
+        <span class="overline"><i></i> УПРАВЛЕНИЕ СЕРВЕРОМ</span>
+        <h1>Управление<br>ботами СВОИ</h1>
+        <p>Открой настройки экономики и бота заявок через Discord.</p>
+        <a class="button primary" href="/login">Войти через Discord&nbsp; ↗</a>
+      </div>
+    </main>
+  </div>
+  <div id="workspace" class="workspace" hidden>
+    <aside class="sidebar">
+      <label class="section-label" for="server">СЕРВЕР DISCORD</label>
+      <div class="server-select">
+        <span class="server-icon" id="server-icon"></span>
+        <select id="server"></select>
+      </div>
+      <div class="section-label bot-label">ПОДКЛЮЧЁННЫЕ БОТЫ</div>
+      <nav id="bots" aria-label="Боты"></nav>
+      <footer class="sidebar-footer"><i></i><span id="host-status">BotHost</span></footer>
+    </aside>
+    <main class="content" id="content">
+      <div class="breadcrumbs">Серверы <span>›</span> <b id="crumb-server"></b> <span>›</span> <span id="crumb-bot"></span></div>
+      <div class="hero">
+        <span class="overline"><i></i> <span id="bot-type">DISCORD-БОТ</span></span>
+        <h1 id="bot-title"></h1>
+        <p id="bot-description"></p>
+        <div class="pill" id="connection"><i></i><span></span></div>
+      </div>
+      <div class="edit-heading"><div><h2>Настройки</h2><p id="settings-summary"></p></div><button id="reset" class="button muted" type="button">Сбросить</button></div>
+      <div id="notice" role="status" hidden></div>
+      <form id="form">
+        <div id="fields"></div>
+        <footer class="actions">
+          <div class="save-state"><i></i><span id="save-state">Настройки загружены</span></div>
+          <div class="actions-buttons"><button id="discard" class="button muted" type="button" disabled>Отменить</button><button id="save" class="button primary" type="submit" disabled>Сохранить</button></div>
+        </footer>
+      </form>
+      <details class="history"><summary>История изменений</summary><div id="history"></div></details>
+    </main>
+    <main class="empty" id="empty" hidden><h1>Здесь появятся твои боты</h1><p>Панель показывает серверы, которыми ты управляешь и к которым подключены боты СВОИ.</p></main>
+  </div>
+  <div id="startup" class="startup" role="status">Загружаем панель…</div>
+</body>
+</html>

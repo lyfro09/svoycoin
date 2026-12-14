@@ -1,3 +1,6 @@
+from .panel_settings import economy_config
+
+
 class UserError(ValueError):
     pass
 
@@ -12,13 +15,14 @@ class Economy:
         self.storage = storage
 
     def wallet(self, db, guild, user, now):
+        start = economy_config(db, guild, self.config).start_balance
         created = db.execute(
             "INSERT INTO wallets (guild_id, user_id, balance) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
-            (guild, user, self.config.start_balance),
+            (guild, user, start),
         )
         if created.rowcount:
             self._ledger(db, guild, user, f"start:{user}", "start",
-                         self.config.start_balance, self.config.start_balance, now)
+                         start, start, now)
         return db.execute("SELECT balance, daily_at FROM wallets WHERE guild_id=? AND user_id=?",
                           (guild, user)).fetchone()
 
@@ -40,15 +44,16 @@ class Economy:
 
     def daily(self, db, guild, user, operation, now):
         wallet = self.wallet(db, guild, user, now)
-        due = now if wallet["daily_at"] is None else wallet["daily_at"] + self.config.daily_interval
+        config = economy_config(db, guild, self.config)
+        due = now if wallet["daily_at"] is None else wallet["daily_at"] + config.daily_interval
         key = f"daily:{operation}"
         duplicate = db.execute("SELECT 1 FROM ledger WHERE guild_id=? AND operation=?",
                                (guild, key)).fetchone()
         if now < due or duplicate:
             return {"reward": 0, "due": due, "balance": wallet["balance"]}
-        balance = self.apply(db, guild, user, key, "daily", self.config.daily_reward, now)
+        balance = self.apply(db, guild, user, key, "daily", config.daily_reward, now)
         db.execute("UPDATE wallets SET daily_at=? WHERE guild_id=? AND user_id=?", (now, guild, user))
-        return {"reward": self.config.daily_reward, "due": now + self.config.daily_interval,
+        return {"reward": config.daily_reward, "due": now + config.daily_interval,
                 "balance": balance}
 
     @staticmethod

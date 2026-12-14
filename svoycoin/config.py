@@ -17,6 +17,7 @@ class Config:
     mines: int = 3
     sweep_interval: int = 15
     spin_seconds: int = 3
+    giveaway_refresh: int = 5
     token: str = ""
     guild_id: int | None = None
 
@@ -30,6 +31,8 @@ class Config:
         if min(self.daily_interval, self.game_timeout, self.screen_timeout,
                self.proposal_timeout, self.sweep_interval) < 1:
             raise ValueError("Интервалы и тайм-ауты должны быть положительными.")
+        if not 1 <= self.giveaway_refresh <= 60:
+            raise ValueError("Карточка розыгрыша обновляется с интервалом от 1 до 60 секунд.")
         if not 0 <= self.spin_seconds <= 10:
             raise ValueError("Длительность розыгрыша должна быть от 0 до 10 секунд.")
 
@@ -39,7 +42,7 @@ class Config:
         numbers = {key: int(environ.get(f"SVOYCOIN_{key.upper()}", getattr(defaults, key)))
                    for key in ("start_balance", "daily_reward", "daily_interval", "min_bet",
                                "max_bet", "game_timeout", "screen_timeout", "proposal_timeout",
-                               "mines", "sweep_interval", "spin_seconds")}
+                               "mines", "sweep_interval", "spin_seconds", "giveaway_refresh")}
         guild = environ.get("DISCORD_GUILD_ID", "").strip()
         data_dir = Path(environ.get("DATA_DIR", "").strip() or defaults.db.parent)
         db = environ.get("SVOYCOIN_DB", "").strip() or data_dir / defaults.db.name

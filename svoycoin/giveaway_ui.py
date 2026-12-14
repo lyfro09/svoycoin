@@ -8,7 +8,7 @@ import discord
 from discord import app_commands
 
 from .economy import UserError
-from .giveaways import INTERVAL, Giveaways, parse_fields
+from .giveaways import Giveaways, parse_fields
 from .render import Person, giveaway_card
 
 LOG = logging.getLogger(__name__)
@@ -96,7 +96,7 @@ def giveaway_text(item):
 class GiveawayController:
     def __init__(self, bot):
         self.bot = bot
-        self.store = Giveaways(bot.service.storage, bot.service.now)
+        self.store = Giveaways(bot.service.storage, bot.service.now, bot.config)
         self.pending = {}
         self.limit = asyncio.Semaphore(4)
         self.lookup_limit = asyncio.Semaphore(5)
@@ -193,7 +193,7 @@ class GiveawayController:
 
     async def run(self):
         await self.bot.wait_until_ready()
-        LOG.info("Розыгрыши готовы. Интервал карточек %s с", INTERVAL)
+        LOG.info("Розыгрыши готовы. Базовый интервал карточек %s с", self.bot.config.giveaway_refresh)
         try:
             while not self.bot.is_closed():
                 try:

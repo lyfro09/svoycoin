@@ -4,10 +4,11 @@ import re
 from dataclasses import dataclass
 from random import SystemRandom
 
+from .config import Config
 from .economy import UserError
+from .panel_settings import economy_config
 
 DURATION = re.compile(r"(?:([0-9]+)д)?(?:([0-9]+)ч)?(?:([0-9]+)м)?")
-INTERVAL = 5
 RETRY_INTERVAL = 10
 
 
@@ -45,10 +46,11 @@ class Giveaway:
 
 
 class Giveaways:
-    def __init__(self, storage, now):
+    def __init__(self, storage, now, config=None):
         self.storage = storage
         self.now = now
         self.random = SystemRandom()
+        self.config = config or Config()
 
     @staticmethod
     def _read(db, message):
@@ -128,17 +130,17 @@ class Giveaways:
 
     def published(self, item, *, rendered_at=None, failed=False, deleted=False):
         now = self.now()
-        next_update = None
-        if not deleted:
-            if failed:
-                next_update = now + RETRY_INTERVAL
-            elif not item.round_no:
-                # Skip missed seconds when Discord delays an upload.
-                shown = now if rendered_at is None else rendered_at
-                next_update = max(now, shown + INTERVAL)
-            if not item.round_no:
-                next_update = min(next_update, item.ends)
         with self.storage.transaction() as db:
+            next_update = None
+            if not deleted:
+                if failed:
+                    next_update = now + RETRY_INTERVAL
+                elif not item.round_no:
+                    shown = now if rendered_at is None else rendered_at
+                    interval = economy_config(db, item.guild_id, self.config).giveaway_refresh
+                    next_update = max(now, shown + interval)
+                if not item.round_no:
+                    next_update = min(next_update, item.ends)
             db.execute("""UPDATE giveaways SET next_update=?, deleted=?
                        WHERE message_id=? AND round_no=?""",
                        (next_update, int(deleted), item.message_id, item.round_no))

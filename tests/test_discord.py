@@ -1,5 +1,5 @@
+import time
 import asyncio
-from dataclasses import replace
 from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock
@@ -87,7 +87,10 @@ class OfflineDiscord(IsolatedAsyncioTestCase):
         return event
 
     async def test_confirmation_sends_gif_then_result_in_same_message(self):
-        self.bot.config = replace(self.bot.config, spin_seconds=1)
+        from svoycoin.panel_settings import PanelSettings
+        settings = PanelSettings(self.f.service.storage, self.f.config)
+        settings.save("1", "economy", 0, {"spin_seconds": 1}, "2", {})
+        self.f.service.clock = time.time
         s = self.f.draft("roulette", "25", "number", "0")
         event = await self.dispatch(s, "confirm")
         gif, png = event.edits
