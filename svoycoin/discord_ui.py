@@ -31,10 +31,13 @@ class Control(discord.ui.DynamicItem[discord.ui.Button | discord.ui.Select | dis
 def build_view(s, service, *, account=None):
     view = discord.ui.View(timeout=None)
 
+    highlighted = {"confirm", "flip", "accept", "cash", "hit", "nav_daily", "settings", "divorce_no"}
+
     def button(action, label, *, row=None, disabled=False):
         view.add_item(Control(discord.ui.Button(
             custom_id=custom_id(s, action), label=label,
-            style=discord.ButtonStyle.secondary, row=row, disabled=disabled,
+            style=(discord.ButtonStyle.success if action in highlighted and not disabled
+                   else discord.ButtonStyle.secondary), row=row, disabled=disabled,
         )))
 
     def select(action, placeholder, labels, chosen, row):

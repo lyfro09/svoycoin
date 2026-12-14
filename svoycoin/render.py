@@ -3,7 +3,6 @@ from functools import lru_cache
 from io import BytesIO
 from math import cos, radians, sin
 from pathlib import Path
-from random import Random
 from threading import get_ident
 
 from PIL import Image, ImageColor, ImageDraw, ImageFont, ImageOps
@@ -11,17 +10,19 @@ from PIL import Image, ImageColor, ImageDraw, ImageFont, ImageOps
 from . import rules
 from .economy import BACKGROUNDS, FRAMES
 
-W, H = 1080, 720
-INK = "#141414"
-PANEL = "#242424"
-LIGHT = "#eeeeee"
-ACCENT = "#ffffff"
-MUTED = "#b9b9b9"
-LINE = "#515151"
+W, H = 1280, 720
+INK = "#091410"
+PANEL = "#17221f"
+LIGHT = "#f6fbf7"
+ACCENT = "#67f6ae"
+MUTED = "#bfd0c9"
+LINE = "#395249"
 ASSETS = Path(__file__).with_name("assets")
-PROFILE_BG = {"graphite": "#232323", "paper": "#e6e6e6", "olive": "#3e3e3e"}
-PROFILE_FRAME = {"acid": ACCENT, "chalk": "#c3c3c3", "copper": "#8f8f8f"}
-PROFILE_FRAME_ON_PAPER = {"acid": "#282828", "chalk": "#5c5c5c", "copper": "#828282"}
+PROFILE_BG = {"graphite": "koi", "paper": "rooftop", "olive": "shrine"}
+PROFILE_FRAME = {"acid": ACCENT, "chalk": "#ecf6ff", "copper": "#b2ed59"}
+SCENES = {"balance": "shrine", "daily": "shrine", "top": "koi", "marriage": "bridge",
+          "proposal": "bridge", "divorce": "bridge", "casino": "hall", "roulette": "hall",
+          "blackjack": "hall", "mines": "shrine", "coin": "rooftop", "hub": "rooftop"}
 CODES = {
     "win": "ПОБЕДА", "loss": "ПРОИГРЫШ", "natural": "БЛЭКДЖЕК", "dealer_natural": "БЛЭКДЖЕК ДИЛЕРА",
     "push": "НИЧЬЯ", "bust": "ПЕРЕБОР", "cash": "ЗАБРАНО", "cleared": "ПОЛЕ ОТКРЫТО",
@@ -58,14 +59,26 @@ def font(size, face):
 def _thread_font(size, face, thread_id):
     path = ASSETS / ("Oswald.ttf" if face == "display" else "Manrope.ttf")
     result = ImageFont.truetype(path, size)
-    result.set_variation_by_axes([700 if face == "display" else 720])
+    result.set_variation_by_axes([700 if face == "display" else {"bold": 800, "body": 610}.get(face, 480)])
     return result
 
 
-@lru_cache(maxsize=1)
-def grain():
-    noise = Image.frombytes("L", (W, H), Random(67).randbytes(W * H))
-    return noise.point([max(0, (v - 170) // 5) for v in range(256)])
+@lru_cache(maxsize=5)
+def backdrop(scene):
+    with Image.open(ASSETS / f"{scene}.jpg") as art:
+        image = ImageOps.fit(art.convert("RGB"), (W, H), Image.Resampling.LANCZOS)
+    # Leave the illustrated side bright and fade the text area into dark jade.
+    strength = {"koi": 560, "rooftop": 586, "shrine": 680, "hall": 730, "bridge": 643}[scene]
+    mask = Image.new("L", (W, 1))
+    mask.putdata([round(236 * (1 - min(1, max(0, (x - strength + 250) / 500))) ** .8)
+                  for x in range(W)])
+    return Image.composite(Image.new("RGB", (W, H), "#08120f"), image, mask.resize((W, H)))
+
+
+def scene_for(data):
+    if data.session.kind in ("profile", "settings"):
+        return PROFILE_BG[data.account["style"]["background"]]
+    return SCENES[data.session.kind]
 
 
 def money(value):
@@ -85,12 +98,9 @@ def remaining(seconds):
 
 
 class Canvas:
-    def __init__(self, image=None):
-        self.image = Image.new("RGB", (W, H), INK) if image is None else image
+    def __init__(self, image=None, *, scene="rooftop"):
+        self.image = backdrop(scene).copy() if image is None else image
         self.draw = ImageDraw.Draw(self.image)
-        if image is None:
-            self.rect((19, 19, W - 20, H - 20), outline="#303030")
-            self.rect((24, 24, W - 25, H - 25), outline="#202020")
 
     def text(self, xy, value, size, color=LIGHT, *, face="body", width=None, anchor="lt", fit=False):
         value = str(value).replace("\n", " ").replace("\r", " ").replace("\t", " ")
@@ -111,176 +121,194 @@ class Canvas:
     def line(self, coords, color=LINE, width=2):
         self.draw.line(coords, fill=color, width=width)
 
-    def rect(self, box, fill=None, outline=None, width=1):
-        self.draw.rectangle(box, fill=fill, outline=outline, width=width)
-
     def ellipse(self, box, fill=None, outline=None, width=1):
         self.draw.ellipse(box, fill=fill, outline=outline, width=width)
 
-    def title(self, xy, value, size=94, color=LIGHT, **kwargs):
-        self.text(xy, value, size, color, face="display", **kwargs)
+    def title(self, xy, value, size, color=LIGHT, **kwargs):
+        self.text(xy, value, size, color, face="bold", **kwargs)
+
+    def panel(self, box, radius=24, *, jade=False, opacity=208):
+        x, y, right, bottom = box
+        layer = Image.new("RGBA", (right - x + 1, bottom - y + 1))
+        fill = (22, 86, 60) if jade else (24, 37, 34)
+        border = (99, 245, 169, 165) if jade else (212, 255, 234, 52)
+        ImageDraw.Draw(layer).rounded_rectangle((0, 0, right-x, bottom-y), radius,
+                                                fill=(*fill, opacity), outline=border, width=2)
+        self.image.paste(layer, (x, y), layer)
+
+    def bar(self, x, y, w, fraction, h=9):
+        self.draw.rounded_rectangle((x, y, x + w, y + h), h//2, "#395148")
+        if fraction:
+            self.draw.rounded_rectangle((x, y, x + max(h, round(w*fraction)), y + h), h//2, ACCENT)
+
+    def crest(self, x, y, r, color=ACCENT):
+        # Three leaves on a single stem.
+        for angle in (-46, 0, 46):
+            a = radians(angle)
+            def point(u, v):
+                return x + (u*cos(a) - v*sin(a))*r, y + (u*sin(a) + v*cos(a))*r
+            offset = 0 if angle == 0 else .19
+            self.draw.polygon([point(u, v + offset) for u, v in
+                               [(0, -1), (.23, -.52), (.18, -.27), (0, .04),
+                                (-.18, -.27), (-.23, -.52)]], fill=color)
+        self.draw.polygon([(x, y+.28*r), (x+.18*r, y+.55*r), (x, y+.82*r),
+                           (x-.18*r, y+.55*r)], fill=color)
+
+    def header(self, section):
+        self.crest(84, 66, 29)
+        self.title((123, 61), "СВОИ", 32, anchor="lm")
+        self.line((242, 48, 242, 78), LINE, 2)
+        self.text((270, 63), section, 24, ACCENT, anchor="lm")
+
+    def footer(self, person, balance, right):
+        self.line((64, 602, right, 602))
+        self.avatar(person, 66, 626, 48, MUTED)
+        self.title((135, 648), person.name, 28, width=right-458, anchor="lm")
+        amount = f"{money(balance)} оч."
+        width = min(260, round(font(29, "bold").getlength(amount)))
+        self.panel((right-width-40, 619, right, 682), 20, opacity=233)
+        self.title((right-20, 648), amount, 29, ACCENT, width=260, fit=True, anchor="rm")
 
     def avatar(self, person, x, y, size, ring=ACCENT):
-        self.ellipse((x - 5, y - 5, x + size + 5, y + size + 5), ring)
-        mask = Image.new("L", (size, size))
-        ImageDraw.Draw(mask).ellipse((0, 0, size - 1, size - 1), fill=255)
+        edge = 3 if size > 65 else 1
+        pad = 12
+        scale = 3
+        diameter = size + 2*pad
+        frame = Image.new("RGBA", (diameter*scale, diameter*scale))
+        pen = ImageDraw.Draw(frame)
+        def bounds(margin):
+            a = (pad-margin)*scale
+            b = (pad+size+margin)*scale - 1
+            return a, a, b, b
+        pen.ellipse(bounds(edge), ring)
+        if size > 100:
+            for a in (12, 192):
+                pen.arc(bounds(11), a, a+120, fill=ring, width=scale*2)
+        mask = Image.new("L", (size*scale, size*scale))
+        ImageDraw.Draw(mask).ellipse((0, 0, size*scale-1, size*scale-1), fill=255)
         try:
             avatar = Image.open(BytesIO(person.avatar or b""))
             with avatar:
                 avatar = ImageOps.fit(avatar.convert("RGB"), (size, size), Image.Resampling.LANCZOS)
-            self.image.paste(avatar, (x, y), mask)
         except (OSError, ValueError, Image.DecompressionBombError):
-            self.ellipse((x, y, x + size, y + size), PANEL)
+            avatar = Image.new("RGB", (size, size), PANEL)
             initial = person.name.strip()[:1].upper() or "?"
-            self.title((x + size / 2, y + size / 2), initial, int(size * 0.53), ring, anchor="mm")
+            ImageDraw.Draw(avatar).text((size/2, size/2), initial, font=font(int(size*.53), "bold"),
+                                        fill=ring, anchor="mm")
+        frame = frame.resize((diameter, diameter), Image.Resampling.LANCZOS)
+        frame.paste(avatar, (pad, pad), mask.resize((size, size), Image.Resampling.LANCZOS))
+        self.image.paste(frame, (x-pad, y-pad), frame)
 
-    def header(self, section):
-        self.rect((48, 41, 154, 82), ACCENT)
-        self.title((101, 48), "СВОИ", 28, INK, anchor="mt")
-        self.text((1032, 52), section, 24, LIGHT, anchor="rt")
-        self.line((170, 61, 674, 61), LINE)
-        for x in range(685, 714, 8):
-            self.line((x, 65, x + 7, 57), MUTED, 1)
-
-    def footer(self, person, balance):
-        self.line((48, 633, 1032, 633))
-        self.avatar(person, 54, 652, 37, MUTED)
-        self.text((111, 660), person.name, 28, LIGHT, width=470)
-        self.text((1032, 661), f"{money(balance)}  оч.", 28, ACCENT, anchor="rt", width=440, fit=True)
-
-    def coin(self, x, y, radius, label="С", *, silver=False):
-        bounds = (x - radius, y - radius, x + radius, y + radius)
-        self.ellipse(tuple(v + (16 if i % 2 else 11) for i, v in enumerate(bounds)), "#080808")
-        body = "#cfcfcf" if silver else "#242424"
-        face = "#e8e8e8" if silver else "#151515"
-        edge = "#fafafa" if silver else "#d2d2d2"
-        label_tone = INK if silver else ACCENT
-        self.ellipse(bounds, body, edge, 5)
-        for degrees in range(0, 360, 5):
-            angle = radians(degrees)
-            p, q = radius - 5, radius - 16
-            self.line((x + cos(angle) * p, y + sin(angle) * p,
-                       x + cos(angle) * q, y + sin(angle) * q), "#565656" if silver else "#a5a5a5", 2)
-        r = radius - 21
-        self.ellipse((x - r, y - r, x + r, y + r), face, label_tone, 2)
-        self.draw.arc((x - r + 10, y - r + 10, x + r - 10, y + r - 10), 195, 335,
-                      fill="#777777" if silver else "#5d5d5d", width=2)
-        self.title((x, y - radius * .12), label, int(radius * 1.08), label_tone, anchor="mm")
-        self.text((x, y + radius * .48), "СВОИ", max(16, int(radius * .15)), label_tone, anchor="mm")
-
-    def spark(self, x, y, r, color=ACCENT):
-        self.line((x - r, y, x + r, y), color)
-        self.line((x, y - r, x, y + r), color)
-        self.ellipse((x - 3, y - 3, x + 3, y + 3), color)
-
-    def textured(self):
-        return Image.composite(Image.new("RGB", (W, H), LIGHT), self.image, grain())
+    def coin(self, x, y, r, label=None):
+        for inset, fill in ((0, "#0b3d2c"), (5, "#80f7b4"), (10, "#194f3a"),
+                            (22, "#64d99b"), (25, "#0d3025")):
+            s = r - inset
+            self.ellipse((x-s, y-s, x+s, y+s), fill)
+        for degrees in range(0, 360, 6):
+            a = radians(degrees)
+            self.line((x+cos(a)*(r-12), y+sin(a)*(r-12), x+cos(a)*(r-20), y+sin(a)*(r-20)), ACCENT)
+        if label:
+            self.title((x, y-5), label, round(r*.84), ACCENT, anchor="mm")
+        else:
+            self.crest(x, y+6, r*.78)
 
     def png(self):
         target = BytesIO()
-        self.textured().save(target, format="PNG", optimize=True)
+        self.image.save(target, format="PNG", compress_level=4)
         return target.getvalue()
-
-
-def _image_field(c, box, *, light=False):
-    x, y, right, bottom = box
-    background, stroke = ("#d5d5d5", "#bcbcbc") if light else ("#222222", "#373737")
-    c.rect(box, background)
-    for position in range(x, right, 23):
-        c.line((position, y, position, bottom), stroke, 1)
-    for position in range(y, bottom, 23):
-        c.line((x, position, right, position), stroke, 1)
-    for dx, dy in ((x + 14, y + 14), (right - 14, y + 14), (x + 14, bottom - 14),
-                   (right - 14, bottom - 14)):
-        c.spark(dx, dy, 7, INK if light else MUTED)
 
 
 def _hub(c, d):
     c.header("ЭКОНОМИКА")
-    _image_field(c, (566, 104, 1031, 610), light=True)
-    c.coin(798, 358, 185, silver=True)
-    c.title((47, 131), "ЭКОНОМИКА", 80, width=502, fit=True)
-    c.text((52, 257), "Ваш баланс", 30, MUTED)
-    c.title((47, 308), money(d.balance), 115, width=497, fit=True)
-    c.line((49, 477, 522, 477), LINE)
-    c.text((53, 518), "Ежедневка  /  Рейтинг", 33)
-    c.text((53, 565), "Профиль  /  Брак  /  Игры", 29, MUTED)
+    c.avatar(d.owner, 68, 139, 86)
+    c.title((186, 178), d.owner.name, 50, anchor="lm", width=501)
+    c.panel((62, 269, 685, 473), 32, jade=True, opacity=165)
+    c.coin(174, 371, 83)
+    c.text((292, 311), "Ваш баланс", 29, MUTED)
+    c.title((289, 392), money(d.balance), 73, width=369, fit=True, anchor="lm")
+    stats = d.account.get("stats", {}).values()
+    for i, (label, value) in enumerate((("Ежедневка", signed(d.config.daily_reward)),
+                                         ("Партий", sum(row["played"] for row in stats)),
+                                         ("Побед", sum(row["won"] for row in stats)))):
+        x = 68 + i*222
+        c.text((x, 530), label, 28, MUTED)
+        c.title((x, 609), value, 44, ACCENT if not i else LIGHT, anchor="lm", width=191, fit=True)
 
 
 def _balance(c, d):
     c.header("КОШЕЛЁК")
-    c.rect((48, 108, 1032, 609), LIGHT)
-    for x in range(794, 1032, 12):
-        c.line((x, 111, x, 608), "#d8d8d8", 1)
-    c.avatar(d.owner, 83, 148, 88, INK)
-    c.title((197, 149), d.owner.name, 49, INK, width=561)
-    c.text((200, 218), "Личный счёт", 25, "#505050")
-    c.line((84, 279, 992, 279), "#ababab")
-    c.text((87, 318), "ДОСТУПНО", 30, "#505050")
-    c.title((82, 376), money(d.balance), 143, INK, width=729, fit=True)
-    c.text((988, 556), "ИГРОВЫЕ ОЧКИ", 21, "#505050", anchor="rt")
+    c.text((64, 169), "Доступно очков", 36, MUTED)
+    c.title((58, 312), money(d.balance), 126, width=627, fit=True, anchor="lm")
+    c.line((64, 435, 640, 435))
+    c.avatar(d.owner, 78, 493, 112)
+    c.title((231, 512), d.owner.name, 43, width=456)
+    c.text((232, 572), "Личный счёт", 26, MUTED)
 
 
 def _daily(c, d):
     c.header("ЕЖЕДНЕВКА")
     data = d.session.state
-    c.rect((48, 108, 469, 609), LIGHT)
-    c.rect((485, 108, 1032, 609), PANEL, LINE)
-    c.text((79, 146), "ЕЖЕДНЕВНАЯ НАГРАДА", 25, INK)
-    if data["reward"]:
-        c.title((79, 258), signed(data["reward"]), 112, INK, width=351, fit=True)
-        c.text((84, 536), "ОЧКИ НАЧИСЛЕНЫ", 26, INK)
-    else:
-        c.title((79, 258), money(d.config.daily_reward), 112, INK, width=351, fit=True)
-        c.text((84, 536), "НАГРАДА ПОЛУЧЕНА", 26, INK)
-    c.spark(973, 160, 24)
-    c.text((528, 254), "До следующей выдачи", 29, MUTED)
-    c.title((524, 326), remaining(data["due"] - d.now), 74, width=470, fit=True)
+    c.title((61, 156), "Начислено" if data["reward"] else "Уже получено", 52)
+    c.title((59, 298), signed(data["reward"]) if data["reward"] else money(d.config.daily_reward),
+            106, ACCENT, width=594, fit=True, anchor="lm")
+    c.panel((62, 399, 656, 555))
+    c.text((92, 427), "Следующая награда через", 28, MUTED)
+    c.title((91, 500), remaining(data["due"] - d.now), 43, anchor="lm", width=532, fit=True)
 
 
 def _leaderboard(c, d):
-    c.header("РЕЙТИНГ")
-    c.title((48, 105), "ТОП СЕРВЕРА", 57)
-    c.text((1032, 137), "ПО БАЛАНСУ", 23, MUTED, anchor="rt")
+    c.header("ТОП ПО БАЛАНСУ")
     if not d.ranking:
-        c.text((52, 239), "Пока нет участников", 38, MUTED)
+        c.text((64, 240), "Пока нет участников", 38, MUTED)
     for rank, (person, balance) in enumerate(d.ranking, 1):
-        y = 185 + (rank - 1) * 54
-        foreground = INK if rank == 1 else LIGHT
-        c.rect((48, y, 1032, y + 49), LIGHT if rank == 1 else PANEL)
-        c.title((67, y + 7), f"{rank:02}", 28, foreground)
-        c.avatar(person, 124, y + 10, 28, foreground if rank == 1 else LINE)
-        c.text((174, y + 10), person.name, 26, foreground, width=538)
-        c.text((1007, y + 10), money(balance), 27, foreground, anchor="rt", width=256, fit=True)
+        y = 110 + (rank - 1) * 60
+        c.panel((61, y, 717, y+54), 16, jade=rank == 1, opacity=225)
+        c.title((78, y+25), f"{rank:02}", 25, ACCENT if rank == 1 else MUTED, anchor="lm")
+        c.avatar(person, 133, y+8, 39)
+        c.title((193, y+25), person.name, 26, width=291, anchor="lm")
+        c.title((695, y+25), money(balance), 27, width=199, fit=True, anchor="rm")
 
 
 def _profile(c, d):
     settings = d.session.kind == "settings"
-    c.header("ОФОРМЛЕНИЕ ПРОФИЛЯ" if settings else "ПРОФИЛЬ")
     style = d.account["style"]
-    paper = style["background"] == "paper"
-    bg = PROFILE_BG[style["background"]]
-    ring = (PROFILE_FRAME_ON_PAPER if paper else PROFILE_FRAME)[style["frame"]]
-    fg = INK if paper else LIGHT
-    c.rect((48, 107, 1032, 608), bg, ring, 3)
-    c.rect((48, 107, 303, 608), INK if paper else "#101010")
-    for x in range(55, 295, 17):
-        c.line((x, 112, x, 603), "#313131", 1)
-    c.avatar(d.subject or d.owner, 92, 176, 167, LIGHT if paper else ring)
-    c.title((333, 149), (d.subject or d.owner).name, 62, fg, width=660)
-    c.text((336, 245), f"{money(d.account['balance'])}  оч.", 35, fg, width=645, fit=True)
-    c.text((336, 301), f"В браке  ·  {d.other.name}" if d.other else "Вне брака", 27, fg, width=640)
-    c.line((330, 370, 997, 370), ring)
+    c.header("ОФОРМЛЕНИЕ" if settings else "ПРОФИЛЬ")
+    c.avatar(d.subject or d.owner, 76, 142, 128, PROFILE_FRAME[style["frame"]])
+    c.title((245, 151), (d.subject or d.owner).name, 55, width=450)
+    if d.other:
+        c.avatar(d.other, 247, 228, 35)
+        c.text((299, 243), f"В браке  ·  {d.other.name}", 26, MUTED, width=385, anchor="lm")
+    else:
+        c.text((247, 231), "Вне брака", 28, MUTED)
+    stats = d.account["stats"]
+    played = sum(row["played"] for row in stats.values())
+    won = sum(row["won"] for row in stats.values())
+    c.panel((61, 317, 700, 666), 32, opacity=223)
+    c.text((96, 352), "Баланс", 27, MUTED)
+    c.title((94, 420), money(d.account["balance"]), 50, width=279, fit=True, anchor="lm")
+    c.line((395, 354, 395, 444))
+    c.text((433, 352), "Доля побед", 27, MUTED)
+    c.title((431, 420), f"{won/played:.0%}" if played else "—", 48, ACCENT, anchor="lm")
+    ring = (594, 359, 667, 432)
+    c.ellipse(ring, outline=LINE, width=8)
+    if won and played:
+        c.draw.arc(ring, -90, -90 + 360*won/played, fill=ACCENT, width=8)
+    c.crest(631, 397, 21)
+    c.line((97, 468, 666, 468))
     if settings:
-        c.text((334, 416), f"Рамка  ·  {FRAMES[style['frame']]}", 37, fg)
-        c.text((334, 485), f"Фон  ·  {BACKGROUNDS[style['background']]}", 37, fg)
+        for i, (name, value) in enumerate((("Рамка", FRAMES[style["frame"]]),
+                                           ("Фон", BACKGROUNDS[style["background"]]))):
+            c.text((96, 529+i*69), name, 29, MUTED, anchor="lm")
+            c.title((665, 529+i*69), value, 30, anchor="rm")
         return
-    c.text((334, 391), "ПОБЕДЫ / ИГРЫ", 22, fg)
+    c.text((96, 491), "Победы / партии", 23, MUTED)
     for index, (key, name) in enumerate(rules.GAMES.items()):
-        x = 334 + index * 164
-        stats = d.account["stats"].get(key, {})
-        c.text((x, 457), name, 23, fg)
-        c.title((x, 496), f"{stats.get('won', 0)} / {stats.get('played', 0)}", 45, fg, width=152, fit=True)
+        x = 96 + index*147
+        row = stats.get(key, {})
+        wins, games = row.get("won", 0), row.get("played", 0)
+        c.title((x, 553), f"{wins} / {games}", 30, width=128, fit=True, anchor="lm")
+        c.bar(x, 584, 126, wins/games if games else 0)
+        c.text((x, 609), name, 23, MUTED, width=129, fit=True)
 
 
 def _marriage(c, d):
@@ -303,41 +331,47 @@ def _marriage(c, d):
         code = "married"
     title, sub = values[code]
     c.header("БРАК")
-    c.title((540, 108), title, 66, anchor="mt", width=940, fit=True)
-    c.text((540, 199), sub, 29, MUTED, anchor="mt", width=914)
+    c.title((60, 135), title.capitalize(), 54, width=655, fit=True)
+    c.text((63, 216), sub, 29, MUTED, width=660, fit=True)
     if d.other:
-        c.rect((48, 258, 530, 580), PANEL, LINE)
-        c.rect((550, 258, 1032, 580), LIGHT)
-        c.line((92, 402, 988, 402), "#7b7b7b", 1)
-        for x, person, tone in ((276, d.owner, LIGHT), (805, d.other, INK)):
-            c.avatar(person, x - 79, 301, 158, tone)
-            c.text((x, 496), person.name, 33, tone, width=392, anchor="mt")
-        for box in ((487, 366, 552, 431), (529, 366, 594, 431)):
-            c.ellipse(box, INK, LIGHT, 5)
-        c.draw.arc((487, 366, 552, 431), 278, 356, fill=LIGHT, width=5)
+        for x, person in ((195, d.owner), (540, d.other)):
+            c.avatar(person, x-79, 316, 158)
+            c.title((x, 532), person.name, 32, anchor="mm", width=290)
+        for x, color in ((348, LIGHT), (385, ACCENT)):
+            c.ellipse((x-32, 362, x+32, 426), outline=color, width=6)
+        c.draw.arc((316, 362, 380, 426), 280, 353, fill=LIGHT, width=6)
     else:
-        c.rect((48, 258, 1032, 580), PANEL, LINE)
-        c.avatar(d.owner, 462, 311, 156)
-        c.text((540, 502), d.owner.name, 33, anchor="mt", width=756)
+        c.avatar(d.owner, 80, 352, 128)
+        c.title((250, 412), d.owner.name, 40, width=410, anchor="lm")
     if code == "proposal":
-        c.text((540, 590), f"Осталось  {remaining(session.expires_at - d.now)}", 22, MUTED, anchor="mt")
+        c.text((63, 567), f"Осталось  {remaining(session.expires_at - d.now)}", 24, ACCENT)
 
 
 def _casino(c, d):
-    c.header("ИГРЫ")
-    c.title((48, 101), "ИГРОВОЙ ЗАЛ", 73)
+    c.header("КАЗИНО")
+    c.title((60, 133), "Игровой зал", 64)
     labels = {"coin": "Орёл или решка", "mines": "Поле из 16 клеток",
               "roulette": "Европейское колесо", "blackjack": "Против дилера"}
     for index, (key, title) in enumerate(rules.GAMES.items()):
-        x, y = 48 + (index % 2) * 499, 225 + (index // 2) * 191
-        bright = index in (0, 3)
-        tone = INK if bright else LIGHT
-        c.rect((x, y, x + 485, y + 174), LIGHT if bright else PANEL, LINE, 2)
-        c.title((x + 26, y + 22), title.upper(), 46, tone, width=360)
-        c.text((x + 28, y + 109), labels[key], 24, tone)
-        mark = {"coin": "×2", "mines": "4×4", "roulette": "0–36", "blackjack": "21"}[key]
-        c.ellipse((x + 372, y + 44, x + 457, y + 129), outline=tone, width=2)
-        c.title((x + 415, y + 84), mark, 32, tone, anchor="mm")
+        x, y = 62 + (index % 2)*349, 243 + (index//2)*168
+        c.panel((x, y, x+332, y+150), opacity=221)
+        c.title((x+22, y+23), title, 34)
+        c.text((x+23, y+99), labels[key], 24, MUTED, width=294, fit=True)
+        if key == "coin":
+            c.ellipse((x+255, y+20, x+301, y+66), outline=ACCENT, width=2)
+            c.crest(x+278, y+45, 18)
+        elif key == "mines":
+            for j in range(4):
+                a, b = x+255+j%2*26, y+21+j//2*26
+                c.draw.rounded_rectangle((a,b,a+18,b+18), 4, outline=ACCENT, width=2)
+        elif key == "roulette":
+            for r in (23, 11):
+                c.ellipse((x+278-r, y+44-r, x+278+r, y+44+r), outline=ACCENT, width=2)
+            c.ellipse((x+288,y+27,x+296,y+35), ACCENT)
+        else:
+            c.draw.rounded_rectangle((x+252,y+20,x+282,y+58), 5, outline=ACCENT, width=2)
+            c.draw.rounded_rectangle((x+266,y+27,x+297,y+65), 5, PANEL, ACCENT, 2)
+            c.title((x+282,y+45), "A", 20, ACCENT, anchor="mm")
 
 
 def _choice(d):
@@ -354,126 +388,117 @@ def _choice(d):
 
 def _bet(c, d):
     s = d.session
-    c.header("СТАВКА И ПРАВИЛА")
-    c.title((48, 111), rules.GAMES[s.kind].upper(), 78)
-    choice = _choice(d)
-    if choice:
-        c.text((52, 222), choice, 33, ACCENT)
+    c.header(f"СТАВКА   /   {rules.GAMES[s.kind].upper()}")
+    c.title((61, 122), _choice(d) or rules.GAMES[s.kind], 43, width=666, fit=True)
+    c.panel((61, 197, 749, 312), jade=True)
+    c.text((86, 220), "Ставка", 24, MUTED)
+    c.title((85, 270), "—" if s.stake is None else money(s.stake), 38, anchor="lm", width=263, fit=True)
+    c.text((404, 220), "Лимиты", 24, MUTED)
+    c.title((404, 270), f"{money(d.config.min_bet)} – {money(d.config.max_bet)}",
+            32, anchor="lm", width=320, fit=True)
     details = {
         "coin": (("Шансы", "50 / 50"), ("Угадали", "×2"), ("Ошибка", "×0")),
-        "mines": ((f"Мины на поле 4×4", str(d.config.mines)), ("Безопасная клетка", "×1 / P"), ("Попадание на мину", "×0")),
+        "mines": (("Мины на поле 4×4", str(d.config.mines)), ("Безопасная клетка", "×1 / P"), ("Попадание на мину", "×0")),
         "roulette": (("Цвет / чётность", "×2"), ("Точное число", "×36"), ("Проигрыш", "×0")),
         "blackjack": (("Победа / натуральный", "×2 / ×2,5"), ("Ничья", "×1"), ("Проигрыш", "×0")),
     }
     notes = {
         "coin": "Выигрыш включает возврат ставки.",
-        "mines": "P — шанс пережить все открытия. Выплата округляется вниз.",
+        "mines": "P — шанс выжить. Выплату округляем вниз.",
         "roulette": "Ноль выигрывает только на точном числе 0.",
-        "blackjack": "Дилер стоит на любых 17. Выплата округляется вниз.",
+        "blackjack": "Дилер стоит на 17. Выплату округляем вниз.",
     }
+    c.panel((61, 324, 749, 490), opacity=221)
     for i, (label, value) in enumerate(details[s.kind]):
-        y = 300 + i * 66
-        c.rect((49, y, 650, y + 57), PANEL)
-        c.text((63, y + 14), label, 28)
-        c.text((633, y + 13), value, 30, ACCENT, anchor="rt")
-    c.rect((675, 116, 1031, 511), LIGHT)
-    for x in range(692, 1020, 14):
-        c.line((x, 459, x, 484), "#7d7d7d", 3 if x % 3 else 1)
-    c.text((708, 148), "ВАША СТАВКА", 25, INK)
-    c.title((704, 221), "—" if s.stake is None else money(s.stake), 83, INK, width=294, fit=True)
-    c.text((708, 359), "ДИАПАЗОН", 21, "#555555")
-    c.text((708, 403), f"{money(d.config.min_bet)} – {money(d.config.max_bet)}", 27, INK, width=286, fit=True)
-    c.text((51, 544), notes[s.kind], 28, width=980)
+        y = 355 + i*55
+        c.text((86, y), label, 28, anchor="lm")
+        c.title((723, y), value, 30, ACCENT, anchor="rm")
+    c.text((65, 513), notes[s.kind], 24, width=674, fit=True)
     if s.kind != "coin":
-        c.text((51, 589), "Выплата включает возврат ставки при выигрыше.", 22, MUTED, width=980)
+        c.text((65, 551), "Выигрыш включает возврат ставки.", 24, MUTED)
 
 
-def _result(c, d, x=593, y=143, width=437):
-    result = d.session.result
+def _play_panel(c, s, label, choice=None):
+    c.panel((543, 133, 884, 559), 27, opacity=233)
+    c.title((568, 175), label, 36, width=292, anchor="lm", fit=True)
+    c.line((568, 216, 858, 216))
+    if choice:
+        c.text((569, 446), "Выбор  ·  " + choice if s.result else choice, 25, MUTED, width=292, fit=True)
+    c.line((568, 493, 858, 493))
+    c.text((568, 522), "Ставка", 24, MUTED, anchor="lm")
+    c.title((858, 522), money(s.stake), 27, width=190, fit=True, anchor="rm")
+
+
+def _result(c, d):
+    s = d.session
+    result = s.result
     code = result["code"]
-    won = code in GOOD_RESULTS
-    mark = "+" if won else "×" if code in BAD_RESULTS else "="
-    panel, color, subdued = (LIGHT, INK, "#505050") if won else (PANEL, LIGHT, MUTED)
-    c.rect((x, y, x + width, y + 399), panel, LINE, 2)
-    c.rect((x + 23, y + 26, x + 62, y + 63), color)
-    c.text((x + 42, y + 43), mark, 23, panel, anchor="mm")
-    c.title((x + 76, y + 29), CODES[code], 38, color, width=width - 99, fit=True)
-    c.text((x + 24, y + 108), "ЧИСТОЕ ИЗМЕНЕНИЕ", 22, subdued)
-    c.title((x + 22, y + 149), signed(result["net"]), 80, color, width=width - 45, fit=True)
-    c.text((x + 25, y + 253), f"Выплата  {money(result['payout'])}", 27, subdued, width=width - 47, fit=True)
-    c.line((x + 24, y + 303, x + width - 24, y + 303), LINE)
-    c.text((x + 25, y + 319), "НОВЫЙ БАЛАНС", 23, subdued)
+    _play_panel(c, s, CODES[code].capitalize(), _choice(d) if s.state.get("choice") else None)
+    color = ACCENT if code in GOOD_RESULTS else "#ffa894" if code in BAD_RESULTS else LIGHT
+    c.title((566, 278), signed(result["net"]), 66, color, width=294, fit=True, anchor="lm")
+    c.text((569, 339), "Выплата", 25, MUTED)
+    c.title((568, 397), money(result["payout"]), 35, anchor="lm", width=287, fit=True)
     if result["timed_out"]:
-        c.text((x + width - 24, y + 323), "ТАЙМ-АУТ", 17, subdued, anchor="rt")
-    c.text((x + 25, y + 352), money(result["balance"]), 34, color, width=width - 48, fit=True)
+        c.text((543, 99), "По тайм-ауту", 22, MUTED)
 
 
 def _coin(c, d):
     s = d.session
-    final = s.result is not None
-    c.header("МОНЕТКА  /  50 НА 50")
-    landed = s.state.get("landed") if final else None
-    _image_field(c, (48, 106, 563, 608), light=True)
-    c.coin(306, 340, 167, "II" if landed == "tails" else "С", silver=landed != "tails")
-    c.title((305, 535), rules.SIDES[landed].upper() if landed else "МОНЕТКА", 47, INK, anchor="mt")
-    if final:
+    c.header("МОНЕТКА")
+    landed = s.state.get("landed") if s.result else None
+    c.coin(287, 310, 161, "II" if landed == "tails" else None)
+    c.title((287, 526), rules.SIDES[landed] if landed else "Монетка", 46, anchor="mm")
+    if s.result:
         _result(c, d)
-        label = f"{rules.SIDES[s.state['choice']]}  /  " if s.state.get("choice") else ""
-        c.text((597, 574), f"{label}Ставка  {money(s.stake)}", 28, MUTED, width=424, fit=True)
     else:
-        c.title((591, 186), "БРОСОК", 93)
-        c.text((595, 334), f"Выбор  ·  {_choice(d)}", 34)
-        c.text((595, 411), f"Ставка  {money(s.stake)}", 32, width=426, fit=True)
-        c.text((595, 479), "Победа  ×2", 28, MUTED)
+        _play_panel(c, s, "Бросок", "Шанс победы   50%")
+        c.text((568, 256), "Ваш выбор", 26, MUTED)
+        c.title((565, 305), _choice(d), 50, ACCENT)
+        c.text((568, 390), "Победа   ×2", 28)
 
 
 def _mines(c, d):
     s = d.session
     final = s.result is not None
     opened, mines = s.state.get("opened", []), s.state.get("mines", [])
-    c.header("БОМБОЧКИ  /  4 × 4")
-    c.rect((48, 105, 566, 609), "#0e0e0e", "#6a6a6a", 2)
-    for index in range(4):
-        c.text((150 + index * 112, 121), str(index + 1), 22, MUTED, anchor="mt")
-        c.text((69, 195 + index * 111), "ABCD"[index], 23, MUTED, anchor="mm")
+    c.header("БОМБОЧКИ")
     for index in range(16):
         row, col = divmod(index, 4)
-        x, y = 100 + col * 112, 145 + row * 111
+        x, y = 63 + col*113, 123 + row*113
         is_mine, is_safe = final and index in mines, index in opened
-        bg = "#151515" if is_mine else LIGHT if is_safe else "#303030"
-        edge = LIGHT if is_mine else "#c5c5c5" if is_safe else "#545454"
-        c.rect((x, y, x + 101, y + 101), bg, edge, 4 if s.state.get("hit") == index else 2)
-        c.text((x + 9, y + 9), rules.coordinate(index), 20, INK if is_safe else MUTED)
-        if is_mine:
-            c.line((x + 36, y + 44, x + 66, y + 74), LIGHT, 5)
-            c.line((x + 66, y + 44, x + 36, y + 74), LIGHT, 5)
-        elif is_safe:
-            c.draw.polygon(((x + 51, y + 42), (x + 67, y + 59), (x + 51, y + 76),
-                            (x + 35, y + 59)), outline=INK, width=4)
+        fill = "#63342d" if is_mine else "#116140" if is_safe else "#1b2b26"
+        edge = "#ff9885" if is_mine else ACCENT if is_safe else "#41594f"
+        c.draw.rounded_rectangle((x, y, x+101, y+101), 20, fill, edge, 5 if s.state.get("hit") == index else 2)
+        if is_mine or is_safe:
+            c.text((x+13, y+11), rules.coordinate(index), 21)
+            if is_mine:
+                c.line((x+36, y+46, x+66, y+76), LIGHT, 5)
+                c.line((x+66, y+46, x+36, y+76), LIGHT, 5)
+            else:
+                c.draw.polygon(((x+51, y+40), (x+69, y+61), (x+51, y+82), (x+33, y+61)),
+                               outline=ACCENT, width=4)
         else:
-            c.ellipse((x + 47, y + 55, x + 55, y + 63), MUTED)
+            c.title((x+51, y+49), rules.coordinate(index), 30, MUTED, anchor="mm")
     if final:
         _result(c, d)
-        c.text((597, 575), f"Ставка  {money(s.stake)}", 28, MUTED, width=421, fit=True)
         return
-    c.title((586, 133), "БОМБОЧКИ", 67)
-    c.text((590, 233), f"Мины  {len(mines)}   /   Открыто  {len(opened)}", 28, MUTED)
+    _play_panel(c, s, f"Мин  {len(mines)}   ·   Ходов  {len(opened)}")
     a, b = rules.mines_ratio(len(mines), len(opened))
-    c.title((587, 293), f"×{a / b:.3f}".rstrip("0").rstrip(".").replace(".", ","), 79)
+    factor = f"{a/b:.3f}".rstrip("0").rstrip(".").replace(".", ",")
+    c.title((567, 277), f"×{factor}", 59, ACCENT, width=293, fit=True, anchor="lm")
     if opened:
-        c.rect((590, 418, 1030, 519), LIGHT)
-        c.text((607, 432), "МОЖНО ЗАБРАТЬ", 23, INK)
-        c.text((607, 470), money(rules.mines_payout(s.stake, len(mines), len(opened))),
-               34, INK, width=396, fit=True)
+        c.text((568, 358), "Можно забрать", 27, MUTED)
+        c.title((568, 424), money(rules.mines_payout(s.stake, len(mines), len(opened))),
+                41, width=291, fit=True, anchor="lm")
     else:
-        c.text((590, 444), "Откройте первую клетку", 29, width=431)
-    c.text((590, 559), f"Ставка  {money(s.stake)}", 28, MUTED, width=433, fit=True)
+        c.text((568, 352), "Откройте", 31)
+        c.text((568, 403), "первую клетку", 31)
 
 
 WHEEL_CENTER = (303, 351)
 WHEEL_RADIUS = 222
 POCKET_DEGREES = 360 / len(rules.WHEEL)
-POCKET_COLORS = {"black": "#292929", "red": "#9e3936", "green": "#347951"}
+POCKET_COLORS = {"black": "#292929", "red": "#9e3936", "green": "#09854b"}
 SECTOR_NAMES = {"black": "ЧЁРНОЕ", "red": "КРАСНОЕ", "green": "ЗЕЛЁНОЕ"}
 
 
@@ -492,36 +517,32 @@ def _wheel_plate():
         draw.pieslice((0, 0, r * 2, r * 2), angle - half, angle + half,
                       fill=POCKET_COLORS[rules.roulette_color(number)], outline="#181818", width=2)
         theta = radians(angle)
-        draw.text((r + 190 * cos(theta), r + 190 * sin(theta)), str(number),
-                  fill=LIGHT, font=font(19, "display"), anchor="mm")
-    draw.ellipse((63, 63, r * 2 - 63, r * 2 - 63), fill="#242424", outline="#9b9b9b", width=2)
+        # Tangential labels become upright when their pocket arrives at twelve.
+        label = Image.new("RGBA", (40, 40))
+        ImageDraw.Draw(label).text((20, 19), str(number), fill=LIGHT, font=font(20, "display"), anchor="mm")
+        label = label.rotate(-i * POCKET_DEGREES, resample=Image.Resampling.BICUBIC)
+        plate.alpha_composite(label, (round(r+190*cos(theta))-20, round(r+190*sin(theta))-20))
+    draw.ellipse((63, 63, r * 2 - 63, r * 2 - 63), fill="#123528", outline="#81eab6", width=2)
     for i in range(24):
         theta = radians(i * 15)
         draw.line((r + 151 * cos(theta), r + 151 * sin(theta),
-                   r + 135 * cos(theta), r + 135 * sin(theta)), fill="#535353", width=2)
-    draw.ellipse((101, 101, r * 2 - 101, r * 2 - 101), fill=INK, outline="#646464", width=3)
+                   r + 135 * cos(theta), r + 135 * sin(theta)), fill="#3d7558", width=2)
+    draw.ellipse((101, 101, r * 2 - 101, r * 2 - 101), fill=INK, outline="#46916b", width=3)
     return plate
 
 
 def _roul_background(c, d):
     s = d.session
     c.header("ЕВРОПЕЙСКАЯ РУЛЕТКА")
-    _image_field(c, (48, 105, 557, 609))
     x, y = WHEEL_CENTER
-    r = WHEEL_RADIUS
-    c.ellipse((x - r - 17, y - r - 17, x + r + 17, y + r + 17),
-              "#101010", "#a9a9a9", 2)
+    r = WHEEL_RADIUS + 14
+    c.ellipse((x-r, y-r, x+r, y+r), INK, "#77d9a1", 3)
     if s.result:
         _result(c, d)
-        choice = _choice(d) if s.state else ""
-        line = "  /  ".join(filter(None, (choice, f"Ставка  {money(s.stake)}")))
-        c.text((598, 575), line, 28, MUTED, width=425, fit=True)
     else:
-        c.title((590, 167), "КОЛЕСО", 93)
-        c.title((591, 277), "ВРАЩАЕТСЯ", 68)
-        c.line((594, 400, 1031, 400), LINE)
-        c.text((596, 437), _choice(d), 33, width=433, fit=True)
-        c.text((596, 504), f"Ставка  {money(s.stake)}", 27, MUTED, width=433, fit=True)
+        _play_panel(c, s, "Рулетка", _choice(d))
+        c.title((566, 260), "Колесо", 44)
+        c.title((566, 332), "вращается", 43, ACCENT, width=286, fit=True)
 
 
 def _wheel(c, rotation, ball_angle, landed=None):
@@ -537,10 +558,10 @@ def _wheel(c, rotation, ball_angle, landed=None):
     if landed is not None:
         half = POCKET_DEGREES / 2
         c.draw.arc((x - r, y - r, x + r, y + r), -90 - half, -90 + half, fill=ACCENT, width=5)
-        c.title((x, y - 25), landed, 103, anchor="mm")
+        c.title((x, y - 25), landed, 103, ACCENT, anchor="mm")
         c.text((x, y + 61), SECTOR_NAMES[rules.roulette_color(landed)], 23, MUTED, anchor="mm")
     else:
-        c.title((x, y - 4), "СВОИ", 52, anchor="mm")
+        c.crest(x, y+5, 85)
 
 
 def _roulette(c, d):
@@ -571,9 +592,9 @@ def roulette_gif(data, seconds):
     frame_ms = max(20, ((duration - hold) // count + 5) // 10 * 10)
     hold = max(100, duration - count * frame_ms)
     distance = 1440 + wheel_stop_angle(number)
-    base = Canvas()
+    base = Canvas(scene=scene_for(data))
     _roul_background(base, data)
-    base.footer(data.owner, data.balance)
+    base.footer(data.owner, data.balance, 884)
     frames = []
     palette = None
     for i in range(count + 1):
@@ -583,10 +604,10 @@ def roulette_gif(data, seconds):
         _wheel(frame, distance * eased % 360, -90 - 1080 * (1 - p) ** 2,
                number if i == count else None)
         if i == count:
-            frame.rect((587, 163, 1031, 396), INK)
-            frame.title((590, 167), "КОЛЕСО", 93)
-            frame.title((591, 277), "ОСТАНОВИЛОСЬ", 60, width=438, fit=True)
-        scaled = frame.textured().resize((810, 540), Image.Resampling.LANCZOS)
+            frame.draw.rounded_rectangle((559, 231, 870, 415), 16, INK)
+            frame.title((714, 282), "Выпало", 34, anchor="mm")
+            frame.title((714, 358), number, 70, ACCENT, anchor="mm")
+        scaled = frame.image.resize((960, 540), Image.Resampling.LANCZOS)
         if palette is None:
             palette = _gif_palette(scaled)
         frames.append(scaled.quantize(palette=palette, dither=Image.Dither.NONE))
@@ -598,17 +619,13 @@ def roulette_gif(data, seconds):
 
 def _card(c, x, y, card):
     if card is None:
-        c.rect((x, y, x + 94, y + 130), "#101010", ACCENT, 2)
-        c.rect((x + 8, y + 8, x + 86, y + 122), outline="#767676", width=1)
-        for offset in range(13, 75, 12):
-            c.line((x + offset, y + 11, x + offset, y + 121), "#444444", 1)
-        c.rect((x + 12, y + 46, x + 82, y + 83), INK)
-        c.title((x + 47, y + 64), "СВОИ", 24, ACCENT, anchor="mm")
+        c.draw.rounded_rectangle((x, y, x+94, y+130), 12, "#103d2a", ACCENT, 2)
+        c.draw.rounded_rectangle((x+7, y+7, x+87, y+123), 8, outline="#479876", width=2)
+        c.crest(x+47, y+68, 34)
         return
     suit, rank = card[-1], card[:-1]
-    color = "#444444" if suit in "HD" else INK
-    c.rect((x, y, x + 94, y + 130), LIGHT, "#cccccc", 2)
-    c.line((x + 11, y + 112, x + 82, y + 112), "#aaaaaa", 1)
+    color = "#047243" if suit in "HD" else INK
+    c.draw.rounded_rectangle((x, y, x+94, y+130), 12, LIGHT, "#9abfac", 2)
     c.title((x + 10, y + 11), rank, 33, color)
     a, b = x + 52, y + 78
     if suit == "D":
@@ -630,33 +647,27 @@ def _blackjack(c, d):
     final = s.result is not None
     player, dealer = s.state.get("player", []), s.state.get("dealer", [])
     c.header("БЛЭКДЖЕК")
-    c.rect((48, 106, 566, 610), "#080808", "#757575", 2)
-    c.rect((58, 116, 555, 600), "#272727", "#545454", 1)
-    c.draw.arc((120, 144, 495, 540), 179, 360, fill="#3b3b3b", width=3)
-    for i, (label, hand) in enumerate((("ДИЛЕР", dealer), ("ИГРОК", player))):
-        y = 131 + i * 233
-        visible = hand if final or i == 1 else hand[:1]
+    c.panel((61, 110, 512, 579), 30, jade=True, opacity=154)
+    for i, (label, hand) in enumerate((("Дилер", dealer), ("Игрок", player))):
+        y = 131 + i*230
+        hidden = not final and i == 0
+        visible = hand[:1] if hidden else hand
         total = rules.hand_total(visible)[0] if visible else "—"
-        if not final and i == 0:
-            total = f"{total} + ?"
-        c.text((76, y + 6), label, 26, MUTED)
-        c.rect((420, y, 535, y + 38), LIGHT)
-        c.text((520, y + 6), total, 27, INK, anchor="rt")
-        cards = hand if final or i == 1 else [hand[0], None]
-        step = min(110, 363 // max(1, len(cards) - 1))
+        c.title((86, y+6), label, 28)
+        c.title((482, y+6), f"{total} + ?" if hidden else total, 28, ACCENT, anchor="rt")
+        cards = [*visible, None] if hidden else visible
+        step = min(105, 308 // max(1, len(cards)-1))
         for index, card in enumerate(cards):
-            _card(c, 75 + index * step, y + 56, card)
+            _card(c, 86 + index*step, y+54, card)
         if i == 0:
-            c.line((75, y + 211, 534, y + 211))
+            c.line((86, 341, 484, 341), "#45805d")
     if final:
         _result(c, d)
-        c.text((599, 575), f"Ставка  {money(s.stake)}", 28, MUTED, width=423, fit=True)
     else:
-        c.rect((590, 108, 1032, 361), LIGHT)
-        c.title((613, 149), "ВАШ ХОД", 89, INK, width=402, fit=True)
-        c.text((615, 281), f"Ставка  {money(s.stake)}", 34, INK, width=398, fit=True)
-        c.text((595, 422), "Взять карту или остановиться", 27, width=431)
-        c.text((595, 490), "Дилер стоит на любых 17", 27, MUTED)
+        _play_panel(c, s, "Ваш ход")
+        c.title((568, 253), "Взять карту", 37, ACCENT)
+        c.text((568, 313), "или остановиться", 28)
+        c.text((568, 410), "Дилер стоит на 17", 25, MUTED)
 
 
 SCREENS = {"hub": _hub, "balance": _balance, "daily": _daily, "top": _leaderboard, "marriage": _marriage,
@@ -665,13 +676,15 @@ SCREENS = {"hub": _hub, "balance": _balance, "daily": _daily, "top": _leaderboar
 
 
 def render(data: RenderData):
-    c = Canvas()
-    draw = _bet if data.session.status == "draft" else SCREENS[data.session.kind]
+    c = Canvas(scene=scene_for(data))
+    s = data.session
+    draw = _bet if s.status == "draft" else SCREENS[s.kind]
     draw(c, data)
-    balance = data.balance
-    if data.session.kind == "daily":
-        balance = data.session.state["balance"]
-    elif data.session.kind in rules.GAMES and data.session.result:
-        balance = data.session.result["balance"]
-    c.footer(data.owner, balance)
+    if s.kind not in {"profile", "settings", "balance", "hub"}:
+        balance = data.balance
+        if s.kind == "daily":
+            balance = s.state["balance"]
+        elif s.kind in rules.GAMES and s.result:
+            balance = s.result["balance"]
+        c.footer(data.owner, balance, 884 if s.kind in rules.GAMES and s.status != "draft" else 717)
     return c.png()

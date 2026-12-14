@@ -36,8 +36,8 @@ class CardRendering(TestCase):
         self.f.open("daily")
         self.assertNotEqual(baseline, self.render(s))
         with Image.open(BytesIO(baseline)) as im:
-            self.assertEqual((im.format, im.size), ("PNG", (1080, 720)))
-            self.assertEqual(im.resize((360, 240)).size, (360, 240))
+            self.assertEqual((im.format, im.size), ("PNG", (1280, 720)))
+            self.assertEqual(im.resize((360, 203)).size, (360, 203))
 
     def test_long_nickname_fits_by_rendered_pixel_width(self):
         c = Canvas()
@@ -45,20 +45,39 @@ class CardRendering(TestCase):
         c.text((40, 100), "ДлинноеИмя" * 20, 45, width=205)
         self.assertLessEqual(ImageChops.difference(before, c.image).getbbox()[2], 245)
 
-    def test_accents_are_grayscale_and_roulette_keeps_game_colors(self):
+    def test_profile_scenes_frames_and_live_game_statistics(self):
+        f = self.f
+        profile = f.open("profile")
+        base = self.render(profile)
+        settings = f.act(profile, "settings")
+        scenes = set()
+        for key in ("paper", "olive", "graphite"):
+            settings = f.act(settings, "background", key)
+            with Image.open(BytesIO(self.render(settings))) as im:
+                scenes.add(im.crop((920, 100, 1200, 600)).tobytes())
+        self.assertEqual(len(scenes), 3)
+        settings = f.act(settings, "frame", "chalk")
+        profile = f.act(settings, "back")
+        self.assertNotEqual(base, self.render(profile))
+        before = self.render(profile)
+        f.act(f.act(f.draft("coin", choice="heads"), "confirm"), "flip")
+        with Image.open(BytesIO(before)) as first, Image.open(BytesIO(self.render(profile))) as last:
+            bars = (94, 580, 665, 600)
+            self.assertNotEqual(first.crop(bars).tobytes(), last.crop(bars).tobytes())
+
+    def test_accents_are_jade_and_roulette_keeps_game_colors(self):
         f = self.f
         hub = f.open("hub")
         mines = f.act(f.act(f.draft("mines"), "confirm"), "cell0")
         for screen in (hub, mines):
             with self.subTest(screen=screen.kind), Image.open(BytesIO(self.render(screen))) as im:
-                red, green, blue = im.split()
-                self.assertIsNone(ImageChops.difference(red, green).getbbox())
-                self.assertIsNone(ImageChops.difference(green, blue).getbbox())
+                red, green, _ = im.split()
+                self.assertGreater(sum(ImageChops.subtract(green, red).histogram()[80:]), 500)
         f.act(mines, "cash")
         wheel = f.act(f.draft("roulette", choice="red"), "confirm")
         with Image.open(BytesIO(self.render(wheel))) as im:
             red, green, _ = im.split()
-            self.assertIsNotNone(ImageChops.difference(red, green).getbbox())
+            self.assertGreater(sum(ImageChops.subtract(red, green).histogram()[65:]), 500)
 
     def test_roulette_animation_stops_on_stored_pocket(self):
         f = self.f

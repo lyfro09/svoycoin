@@ -2,8 +2,8 @@ class UserError(ValueError):
     pass
 
 
-FRAMES = {"acid": "Контрастная", "chalk": "Серебро", "copper": "Дым"}
-BACKGROUNDS = {"graphite": "Графит", "paper": "Бумага", "olive": "Сланец"}
+FRAMES = {"acid": "Нефрит", "chalk": "Серебро", "copper": "Лайм"}
+BACKGROUNDS = {"graphite": "Лунный кои", "paper": "Фонари", "olive": "Храм лисы"}
 
 
 class Economy:
