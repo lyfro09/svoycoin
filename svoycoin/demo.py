@@ -126,7 +126,8 @@ def generate(output: Path, *, extras=False):
             for label, item in (("розыгрыш", giveaway),
                                 ("итоги", replace(giveaway, round_no=1, winners=(1, 3, 7)))):
                 path = output / f"{label}.jpg"
-                path.write_bytes(giveaway_card(item, 6318 if not item.round_no else item.ends))
+                names = [owner, other, Person("Ветер")] if item.round_no else []
+                path.write_bytes(giveaway_card(item, 6318 if not item.round_no else item.ends, names))
                 written.append(path)
             s = act(act(s, "settings"), "background", "paper")
             write("настройки", s)

@@ -690,6 +690,7 @@ def render(data: RenderData):
     return c.png()
 
 
+@lru_cache(maxsize=64)
 def _prize_lines(prize):
     """Fit up to 80 characters, including unbroken names, in the title area."""
     for size in range(66, 17, -2):
@@ -715,7 +716,32 @@ def _prize_lines(prize):
     return 18, [prize[i:i+27] for i in range(0, len(prize), 27)]
 
 
-def giveaway_card(item, now):
+def _winner_panel(c, winners):
+    if len(winners) == 1:
+        c.avatar(winners[0], 95, 342, 102)
+        c.text((232, 343), "Победитель", 28, MUTED)
+        c.title((230, 414), winners[0].name, 46, ACCENT, anchor="lm", width=404, fit=True)
+    elif len(winners) <= 3:
+        c.text((92, 323), "Победители", 24, MUTED)
+        for i, person in enumerate(winners):
+            y = 410 + i*40 - (len(winners)-1)*20
+            c.avatar(person, 94, y-15, 32)
+            c.title((144, y), person.name, 28, ACCENT, anchor="lm", width=488, fit=True)
+    else:
+        c.text((92, 343), "Розыгрыш завершён", 28, MUTED)
+        c.title((90, 414), "Победители", 48, ACCENT, anchor="lm")
+        # A two-column extension keeps every name visible even with 75 winners.
+        board = Image.new("RGB", (W, H+50+((len(winners)+1)//2)*58), INK)
+        board.paste(c.image)
+        c.image = board
+        c.draw = ImageDraw.Draw(board)
+        for i, person in enumerate(winners):
+            x, y = 64+(i%2)*594, H+48+(i//2)*58
+            c.title((x, y), f"{i+1:02}", 24, ACCENT, anchor="lm")
+            c.title((x+55, y), person.name, 30, LIGHT, anchor="lm", width=505, fit=True)
+
+
+def giveaway_card(item, now, winners=()):
     c = Canvas(scene="gift")
     c.header("РОЗЫГРЫШ" if item.round_no < 2 else f"ПЕРЕРОЗЫГРЫШ   /   {item.round_no - 1}")
     c.text((63, 135), "Приз", 28, MUTED)
@@ -733,10 +759,13 @@ def giveaway_card(item, now):
         c.text((93, 330), "До конца", 25, MUTED)
         c.title((90, 401), clock, 58, ACCENT, anchor="lm", width=540, fit=True)
         c.bar(93, 451, 540, left/(item.ends-item.started), h=7)
+    elif item.winners:
+        if len(winners) != len(item.winners):
+            winners = [Person(f"Участник {uid}") for uid in item.winners]
+        _winner_panel(c, winners)
     else:
         c.text((93, 344), "Розыгрыш завершён", 27, MUTED)
-        label = "Итоги подведены" if item.winners else "Нет участников"
-        c.title((91, 416), label, 49, ACCENT, anchor="lm", width=540, fit=True)
+        c.title((91, 416), "Нет участников", 49, ACCENT, anchor="lm")
     c.line((349, 517, 349, 592))
     for x, label, value in ((65, "Участников", item.entries),
                             (392, "Победителей", len(item.winners) if item.round_no else item.slots)):
@@ -744,7 +773,10 @@ def giveaway_card(item, now):
         c.title((x, 572), money(value), 43, width=235, fit=True, anchor="lm")
     c.line((62, 620, 663, 620))
     c.text((65, 649), f"ID   {item.message_id}", 23, MUTED)
-    # The countdown is uploaded six times per minute, keep the attachment light.
+    # Compress the live timer more aggressively than the permanent results.
     target = BytesIO()
-    c.image.save(target, "JPEG", quality=91, subsampling=0)
+    if item.round_no:
+        c.image.save(target, "JPEG", quality=91, subsampling=0)
+    else:
+        c.image.save(target, "JPEG", quality=81, subsampling=2)
     return target.getvalue()

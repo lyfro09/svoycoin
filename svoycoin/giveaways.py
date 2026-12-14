@@ -7,7 +7,8 @@ from random import SystemRandom
 from .economy import UserError
 
 DURATION = re.compile(r"(?:([0-9]+)д)?(?:([0-9]+)ч)?(?:([0-9]+)м)?")
-INTERVAL = 10
+INTERVAL = 1
+RETRY_INTERVAL = 10
 
 
 def parse_fields(prize, duration, slots):
@@ -125,15 +126,16 @@ class Giveaways:
                 raise UserError("Бот ещё публикует итоги. Попробуйте чуть позже.")
             return self._draw(db, item, request)
 
-    def published(self, item, *, failed=False, deleted=False):
+    def published(self, item, *, rendered_at=None, failed=False, deleted=False):
         now = self.now()
         next_update = None
         if not deleted:
             if failed:
-                next_update = now + INTERVAL
+                next_update = now + RETRY_INTERVAL
             elif not item.round_no:
-                # Align to the original start so upload latency doesn't accumulate.
-                next_update = item.started + ((now-item.started)//INTERVAL+1)*INTERVAL
+                # Skip missed seconds when Discord delays an upload.
+                shown = now if rendered_at is None else rendered_at
+                next_update = max(now, shown + INTERVAL)
             if not item.round_no:
                 next_update = min(next_update, item.ends)
         with self.storage.transaction() as db:

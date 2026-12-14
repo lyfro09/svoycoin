@@ -13,7 +13,7 @@ from svoycoin.discord_app import create_bot
 from svoycoin.economy import UserError
 from svoycoin.giveaway_ui import giveaway_text
 from svoycoin.giveaways import Giveaways, parse_fields
-from svoycoin.render import giveaway_card
+from svoycoin.render import Person, giveaway_card
 
 from .helpers import Fixture, race
 from .test_discord import FakeInteraction
@@ -58,8 +58,7 @@ class GiveawayTests(TestCase):
         self.assertFalse(self.store.due())
         self.assertIsNone(self.store.refresh(33))
 
-    def test_ten_second_cadence_retries_and_restart(self):
-        self.f.now += 9
+    def test_one_second_cadence_retries_and_restart(self):
         self.assertEqual(self.store.due(), [])
         self.f.now += 1
         self.assertEqual(self.store.due(), [33])
@@ -101,10 +100,33 @@ class GiveawayTests(TestCase):
             self.store.reroll(1, 33, 124)
         self.assertIsNone(self.store.refresh(33))
 
+    def test_slow_upload_skips_missed_ticks_and_respects_deadline(self):
+        rendered_at = self.f.now
+        self.f.now += 4
+        self.store.published(self.item, rendered_at=rendered_at)
+        self.assertEqual(self.store.due(), [33])
+        current = self.store.refresh(33)
+        self.store.published(current, rendered_at=self.f.now)
+        self.assertFalse(self.store.due())
+        self.f.now = current.ends
+        self.store.published(current, rendered_at=current.ends-2)
+        self.assertEqual(self.store.refresh(33).round_no, 1)
+
+    def test_winner_names_and_mentions(self):
+        for count in (1, 2, 3, 75):
+            item = replace(self.item, winners=tuple(range(1, count+1)), round_no=1, slots=count, entries=count)
+            people = [Person(f"Ник {i}") for i in item.winners]
+            image = giveaway_card(item, item.ends, people)
+            people[-1] = Person("Другой ник")
+            self.assertNotEqual(image, giveaway_card(item, item.ends, people))
+            title = "Победитель" if count == 1 else "Победители"
+            self.assertEqual(giveaway_text(item).splitlines()[0],
+                             title + ": " + ", ".join(f"<@{i}>" for i in item.winners))
+
     def test_long_prize_and_countdown(self):
         item = replace(self.item, prize="Ш"*80, slots=75, entries=154323)
         data = giveaway_card(item, self.f.now)
-        self.assertNotEqual(data, giveaway_card(item, self.f.now+10))
+        self.assertNotEqual(data, giveaway_card(item, self.f.now+1))
         self.assertNotEqual(data, giveaway_card(replace(item, entries=1), self.f.now))
         with Image.open(BytesIO(data)) as im:
             self.assertEqual(im.size, (1280, 720))
@@ -171,16 +193,20 @@ class GiveawayDiscordTests(IsolatedAsyncioTestCase):
                 while not click.content_edits:
                     await asyncio.sleep(.01)
             self.assertIn("участвуете", click.content_edits[0])
-        self.f.now += 10
+        self.f.now += 1
         await self.bot.giveaways.update(500)
         self.assertEqual(self.message.edit.await_count, 2)
-        self.f.now += 50
+        self.f.now += 59
+        self.bot.person = AsyncMock(return_value=Person("Мята"))
         self.message.edit.side_effect = OSError("upload failed")
         with self.assertLogs("svoycoin.giveaway_ui", "ERROR"):
             await self.bot.giveaways.update(500)
         result = self.message.edit.await_args.kwargs
         self.assertTrue(result["view"].children[0].item.disabled)
-        self.assertIn("<@", result["content"])
+        self.assertRegex(result["content"], r"^Победитель: <@1[012]>\nID розыгрыша  `500`$")
+        self.bot.person.assert_awaited_once()
+        uid = self.bot.person.await_args.args[1]
+        self.assertIn(f"<@{uid}>", result["content"])
         self.message.edit.side_effect = None
         self.f.now += 10
         await self.bot.giveaways.update(500)
@@ -188,6 +214,8 @@ class GiveawayDiscordTests(IsolatedAsyncioTestCase):
         reroll = self.admin()
         await self.bot.tree.get_command("рерол").callback(reroll, "500")
         self.assertIn("Итоги обновлены", reroll.content_edits[0])
-        self.assertIn("Перерозыгрыш", self.message.edit.await_args.kwargs["content"])
+        updated = self.message.edit.await_args.kwargs["content"]
+        self.assertTrue(updated.startswith("Победитель: <@"))
+        self.assertNotEqual(updated, result["content"])
         self.channel.send.assert_awaited_once()
         self.assertTrue(all(call.args == (500,) for call in self.channel.get_partial_message.call_args_list))

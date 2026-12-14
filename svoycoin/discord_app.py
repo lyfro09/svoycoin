@@ -210,7 +210,7 @@ class ClubBot(discord.Client):
         attachment = discord.File(BytesIO(content), filename=filename)
         return {"attachments": [attachment], "view": view}
 
-    async def person(self, guild_id, user_id, people):
+    async def person(self, guild_id, user_id, people, *, with_avatar=True):
         guild = self.get_guild(guild_id)
         user = people.get(user_id) or (guild.get_member(user_id) if guild else None) or self.get_user(user_id)
         if user is None and guild:
@@ -220,6 +220,8 @@ class ClubBot(discord.Client):
                 pass
         if user is None:
             return Person(f"Участник {user_id}")
+        if not with_avatar:
+            return Person(user.display_name)
         try:
             asset = user.display_avatar.replace(size=256, static_format="png")
             avatar = await asyncio.wait_for(asset.read(), timeout=2.5)

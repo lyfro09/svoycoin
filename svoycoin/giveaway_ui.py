@@ -8,8 +8,8 @@ import discord
 from discord import app_commands
 
 from .economy import UserError
-from .giveaways import Giveaways, parse_fields
-from .render import giveaway_card
+from .giveaways import INTERVAL, Giveaways, parse_fields
+from .render import Person, giveaway_card
 
 LOG = logging.getLogger(__name__)
 
@@ -88,8 +88,8 @@ def giveaway_text(item):
     elif not item.winners:
         parts.append("Никто не принял участие.")
     else:
-        title = "Итоги" if item.round_no == 1 else f"Перерозыгрыш №{item.round_no - 1}"
-        parts.append(f"**{title}**  " + " ".join(f"<@{uid}>" for uid in item.winners))
+        title = "Победитель" if len(item.winners) == 1 else "Победители"
+        parts.insert(0, f"{title}: " + ", ".join(f"<@{uid}>" for uid in item.winners))
     return "\n".join(parts)
 
 
@@ -99,6 +99,15 @@ class GiveawayController:
         self.store = Giveaways(bot.service.storage, bot.service.now)
         self.pending = {}
         self.limit = asyncio.Semaphore(4)
+        self.lookup_limit = asyncio.Semaphore(5)
+
+    async def winner(self, guild_id, user_id, with_avatar):
+        async with self.lookup_limit:
+            try:
+                return await self.bot.person(guild_id, user_id, {}, with_avatar=with_avatar)
+            except Exception:
+                LOG.warning("Не удалось получить профиль победителя %s", user_id, exc_info=True)
+                return Person(f"Участник {user_id}")
 
     async def start(self, interaction, values):
         if not interaction.app_permissions.attach_files:
@@ -124,10 +133,14 @@ class GiveawayController:
 
     async def publish(self, item):
         status = "ok"
+        rendered_at = None
         try:
             channel = self.bot.get_partial_messageable(item.channel_id, guild_id=item.guild_id)
             message = channel.get_partial_message(item.message_id)
-            data = await asyncio.to_thread(giveaway_card, item, self.store.now())
+            winners = await asyncio.gather(*(self.winner(item.guild_id, uid, len(item.winners) <= 3)
+                                             for uid in item.winners))
+            rendered_at = self.store.now()
+            data = await asyncio.to_thread(giveaway_card, item, rendered_at, winners)
             with closing(discord.File(BytesIO(data), filename="svoi-giveaway.jpg")) as attachment:
                 await message.edit(content=giveaway_text(item), attachments=[attachment],
                                    allowed_mentions=discord.AllowedMentions.none(), view=giveaway_view(item))
@@ -136,7 +149,8 @@ class GiveawayController:
         except Exception:
             LOG.exception("Не удалось обновить розыгрыш %s", item.message_id)
             status = "retry"
-        await asyncio.to_thread(self.store.published, item, failed=status == "retry", deleted=status == "deleted")
+        await asyncio.to_thread(self.store.published, item, rendered_at=rendered_at,
+                                failed=status == "retry", deleted=status == "deleted")
         return status
 
     async def reroll(self, interaction, raw_id):
@@ -179,6 +193,7 @@ class GiveawayController:
 
     async def run(self):
         await self.bot.wait_until_ready()
+        LOG.info("Розыгрыши готовы. Интервал карточек %s с", INTERVAL)
         try:
             while not self.bot.is_closed():
                 try:
@@ -187,7 +202,8 @@ class GiveawayController:
                             self.pending[message] = asyncio.create_task(self.update(message))
                 except Exception:
                     LOG.exception("Не удалось проверить сроки розыгрышей")
-                await asyncio.sleep(1)
+                # Wake on each new second, without accumulating the time spent polling SQLite.
+                await asyncio.sleep(INTERVAL - self.bot.service.clock() % INTERVAL)
         finally:
             tasks = list(self.pending.values())
             for task in tasks:
