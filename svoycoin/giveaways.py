@@ -7,7 +7,7 @@ from random import SystemRandom
 from .economy import UserError
 
 DURATION = re.compile(r"(?:([0-9]+)д)?(?:([0-9]+)ч)?(?:([0-9]+)м)?")
-INTERVAL = 1
+INTERVAL = 5
 RETRY_INTERVAL = 10
 
 

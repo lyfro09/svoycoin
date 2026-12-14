@@ -202,8 +202,8 @@ class GiveawayController:
                             self.pending[message] = asyncio.create_task(self.update(message))
                 except Exception:
                     LOG.exception("Не удалось проверить сроки розыгрышей")
-                # Wake on each new second, without accumulating the time spent polling SQLite.
-                await asyncio.sleep(INTERVAL - self.bot.service.clock() % INTERVAL)
+                # Check deadlines every second, independent of the card refresh interval.
+                await asyncio.sleep(1 - self.bot.service.clock() % 1)
         finally:
             tasks = list(self.pending.values())
             for task in tasks:

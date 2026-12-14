@@ -58,7 +58,8 @@ class GiveawayTests(TestCase):
         self.assertFalse(self.store.due())
         self.assertIsNone(self.store.refresh(33))
 
-    def test_one_second_cadence_retries_and_restart(self):
+    def test_five_second_cadence_retries_and_restart(self):
+        self.f.now += 4
         self.assertEqual(self.store.due(), [])
         self.f.now += 1
         self.assertEqual(self.store.due(), [33])
@@ -102,7 +103,7 @@ class GiveawayTests(TestCase):
 
     def test_slow_upload_skips_missed_ticks_and_respects_deadline(self):
         rendered_at = self.f.now
-        self.f.now += 4
+        self.f.now += 12
         self.store.published(self.item, rendered_at=rendered_at)
         self.assertEqual(self.store.due(), [33])
         current = self.store.refresh(33)
@@ -193,10 +194,13 @@ class GiveawayDiscordTests(IsolatedAsyncioTestCase):
                 while not click.content_edits:
                     await asyncio.sleep(.01)
             self.assertIn("участвуете", click.content_edits[0])
+        self.f.now += 4
+        await self.bot.giveaways.update(500)
+        self.assertEqual(self.message.edit.await_count, 1)
         self.f.now += 1
         await self.bot.giveaways.update(500)
         self.assertEqual(self.message.edit.await_count, 2)
-        self.f.now += 59
+        self.f.now += 55
         self.bot.person = AsyncMock(return_value=Person("Мята"))
         self.message.edit.side_effect = OSError("upload failed")
         with self.assertLogs("svoycoin.giveaway_ui", "ERROR"):
