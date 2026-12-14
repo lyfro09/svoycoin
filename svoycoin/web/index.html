@@ -33,6 +33,14 @@
       </div>
       <div class="section-label bot-label">ПОДКЛЮЧЁННЫЕ БОТЫ</div>
       <nav id="bots" aria-label="Боты"></nav>
+      <div id="directory-nav" hidden>
+        <div class="section-label bot-label">СЕРВЕР</div>
+        <nav aria-label="Каталог Discord">
+          <button type="button" class="directory-tab" data-directory="roles"><span aria-hidden="true">◇</span>Роли</button>
+          <button type="button" class="directory-tab" data-directory="channels"><span aria-hidden="true">#</span>Каналы</button>
+          <button type="button" class="directory-tab" data-directory="members"><span aria-hidden="true">◎</span>Участники</button>
+        </nav>
+      </div>
       <footer class="sidebar-footer"><i></i><span id="host-status">BotHost</span></footer>
     </aside>
     <main class="content" id="content">
@@ -53,6 +61,34 @@
         </footer>
       </form>
       <details class="history"><summary>История изменений</summary><div id="history"></div></details>
+    </main>
+    <main class="content" id="directory" hidden>
+      <div class="breadcrumbs">Серверы <span>›</span> <b id="directory-server"></b> <span>›</span> <span id="directory-crumb"></span></div>
+      <div class="directory-heading">
+        <div><h1 id="directory-title"></h1><p id="directory-description"></p></div>
+        <button id="directory-create" type="button" class="button primary" hidden></button>
+      </div>
+      <section class="directory-list">
+        <div class="directory-toolbar">
+          <label for="directory-search" class="visually-hidden">Поиск по каталогу</label>
+          <input id="directory-search" type="search" placeholder="Поиск по имени или ID" autocomplete="off">
+          <span id="directory-count" aria-live="polite"></span>
+        </div>
+        <p id="directory-error" class="directory-error" role="status" hidden></p>
+        <div id="directory-rows"></div>
+        <button id="directory-more" class="button muted" type="button" hidden>Показать ещё</button>
+      </section>
+      <dialog id="directory-editor">
+        <form id="directory-form">
+          <header><div><h2 id="editor-title"></h2><p id="editor-subtitle"></p></div>
+            <button type="button" class="button muted" id="editor-close" aria-label="Закрыть">×</button></header>
+          <div id="editor-fields"></div>
+          <div id="editor-roles" hidden></div>
+          <p id="editor-error" class="directory-error" role="status" hidden></p>
+          <footer><button type="button" class="button muted" id="editor-cancel">Закрыть</button>
+            <button type="submit" class="button primary" id="editor-save">Сохранить</button></footer>
+        </form>
+      </dialog>
     </main>
     <main class="empty" id="empty" hidden><h1>Здесь появятся твои боты</h1><p>Панель показывает серверы, которыми ты управляешь и к которым подключены боты СВОИ.</p></main>
   </div>

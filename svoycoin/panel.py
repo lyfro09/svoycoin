@@ -14,7 +14,11 @@ from time import time
 from urllib.parse import urlencode, urlsplit
 
 from aiohttp import ClientError, ClientSession, ClientTimeout, web
+import discord
 from discord import Permissions
+from discord.http import HTTPClient
+
+from .directory import Directory, DirectoryError, snowflake
 
 from .panel_settings import APPLICATION_FIELDS, ECONOMY_FIELDS, SNOWFLAKE, PanelSettings, SettingsConflict
 
@@ -35,6 +39,7 @@ class PanelConfig:
     host: str = "0.0.0.0"
     port: int = 3000
     demo: bool = False
+    directory_token: str = ""
 
     @classmethod
     def from_env(cls):
@@ -52,7 +57,8 @@ class PanelConfig:
             raise ValueError("PANEL_AGENT_KEY должен содержать минимум 32 символа ASCII.")
         return cls(origin, client_id, client_secret, key,
                    environ.get("PANEL_GITHUB_REPO", ""), environ.get("PANEL_GITHUB_TOKEN", ""),
-                   port=int(environ.get("PORT", "3000")))
+                   port=int(environ.get("PORT", "3000")),
+                   directory_token=environ.get("PANEL_DIRECTORY_BOT_TOKEN", ""))
 
 
 class Panel:
@@ -61,6 +67,10 @@ class Panel:
         self.config = config
         self.store = PanelSettings(bot.service.storage, bot.config)
         self.economy_defaults = {k: getattr(bot.config, k) for k in ECONOMY_FIELDS}
+        self.directory_http = None
+        self.directory_bot = None
+        self.directory_login = asyncio.Lock()
+        self.directory_retry = 0
         self.sessions = {}
         self.states = {}
         self.applications = {}
@@ -72,12 +82,14 @@ class Panel:
             web.get("/auth/discord", self.callback),
             web.post("/logout", self.logout),
             web.get("/api/servers", self.servers),
+            web.get("/api/directory/{guild}/{section}", self.directory_list),
+            web.put("/api/directory/{guild}/{section}/{target}", self.directory_update),
             web.get("/api/settings/{guild}/{bot}", self.settings),
             web.put("/api/settings/{guild}/{bot}", self.save),
             web.post("/agent/applications", self.agent),
             web.get("/health", self.health),
         ])
-        for name in ("app.js", "style.css", "economy.png", "applications.png", "hero.webp"):
+        for name in ("app.js", "directory.js", "style.css", "economy.png", "applications.png", "hero.webp"):
             self.app.router.add_get("/" + name, self.asset)
 
     @web.middleware
@@ -87,6 +99,8 @@ class Panel:
                 if request.headers.get("Origin") != self.config.origin:
                     raise web.HTTPForbidden(text="Откройте настройки через сайт СВОИ.")
             response = await handler(request)
+        except DirectoryError as error:
+            response = web.Response(text=str(error), status=error.status)
         except web.HTTPException as error:
             response = error
         except (ClientError, TimeoutError):
@@ -130,6 +144,8 @@ class Panel:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
         await self.runner.cleanup()
+        if self.directory_http is not None:
+            await self.directory_http.close()
         await self.http.close()
 
     def cookie(self, response, name, value, age):
@@ -198,8 +214,8 @@ class Panel:
     async def access(self, request):
         if self.config.demo:
             return {"id": "127001", "username": "lyfro", "global_name": "lyfro"}, {
-                "1575296477960474684": {"name": "СВОИ", "icon": None},
-                "1456738240192804363": {"name": "Тестовый сервер", "icon": None},
+                "1575296477960474684": {"name": "СВОИ", "icon": None, "owner": True},
+                "1456738240192804363": {"name": "Тестовый сервер", "icon": None, "owner": True},
             }
         session = self.sessions.get(request.cookies.get(SESSION))
         if not session or session["until"] <= time():
@@ -217,11 +233,97 @@ class Panel:
             bots["applications"] = {"online": time() - self.agent_seen < 40, "revision": entry["revision"]}
         return bots
 
+    @staticmethod
+    def can_manage_directory(guild):
+        return bool(guild.get("owner") or int(guild.get("permissions") or 0) & Permissions.administrator.flag)
+
+    async def secondary_directory_bot(self):
+        if not self.config.directory_token:
+            return None
+        async with self.directory_login:
+            if time() < self.directory_retry:
+                return None
+            if self.directory_http is None:
+                http = HTTPClient(asyncio.get_running_loop(), max_ratelimit_timeout=30)
+                try:
+                    async with asyncio.timeout(9):
+                        user = await http.static_login(self.config.directory_token)
+                except (discord.DiscordException, ClientError, TimeoutError):
+                    await http.close()
+                    self.directory_retry = time() + 30
+                    return None
+                self.directory_http = http
+                self.directory_bot = user["id"]
+        return self.directory_http, self.directory_bot
+
+    async def directory_contexts(self, request):
+        user, allowed = await self.access(request)
+        guild = snowflake(request.match_info["guild"])
+        if guild not in allowed or not self.bots(guild):
+            raise DirectoryError("Сервер недоступен.", 404)
+        if not self.can_manage_directory(allowed[guild]):
+            raise DirectoryError("Для каталога нужны права администратора Discord.", 403)
+        if self.config.demo:
+            yield await Directory.open(self.bot.http, str(self.bot.user.id), guild, user["id"], edit=True)
+            return
+        own = ((self.bot.http, str(self.bot.user.id))
+               if self.bot.get_guild(int(guild)) and self.bot.user else None)
+        secondary = await self.secondary_directory_bot()
+        for candidate in (secondary, own):
+            if candidate is None:
+                continue
+            try:
+                yield await Directory.open(*candidate, guild, user["id"], edit=True)
+            except (discord.Forbidden, discord.NotFound):
+                continue
+
+    async def directory_list(self, request):
+        section = request.match_info["section"]
+        query = request.query.get("q", "").strip()
+        after = request.query.get("after", "")
+        if len(query) > 100:
+            raise DirectoryError("Поиск ограничен 100 символами.")
+        if after:
+            snowflake(after)
+        error = None
+        async with asyncio.timeout(22):
+            async for directory in self.directory_contexts(request):
+                try:
+                    return web.json_response(await directory.list(section, query, after))
+                except DirectoryError as failure:
+                    if failure.status != 424:
+                        raise
+                    error = failure
+                except discord.Forbidden:
+                    error = DirectoryError("Discord не дал боту доступ к списку.", 403)
+        raise error or DirectoryError("Подключённый бот не смог открыть каталог Discord.", 503)
+
+    async def directory_update(self, request):
+        try:
+            values = await request.json()
+        except (ValueError, TypeError) as error:
+            raise DirectoryError("Проверь поля формы.") from error
+        section, target = request.match_info["section"], request.match_info["target"]
+        async with asyncio.timeout(22):
+            async for directory in self.directory_contexts(request):
+                try:
+                    await directory.update(section, target, values)
+                except discord.NotFound as error:
+                    raise DirectoryError("Объект больше не доступен в Discord.", 404) from error
+                except discord.Forbidden as error:
+                    raise DirectoryError("Discord отклонил изменение. Проверь права бота и порядок ролей.", 403) from error
+                except discord.HTTPException as error:
+                    status = 400 if error.status == 400 else 503
+                    raise DirectoryError("Discord не применил изменение. Проверь значения и попробуй снова.", status) from error
+                return web.json_response({"saved": True})
+        raise DirectoryError("Подключённый бот не смог открыть каталог Discord.", 503)
+
     async def servers(self, request):
         user, allowed = await self.access(request)
         return web.json_response({"user": {k: user.get(k) for k in ("id", "username", "global_name", "avatar")},
                                   "servers": [{"id": guild, "name": item["name"],
-                                               "icon": item.get("icon"), "bots": bots}
+                                               "icon": item.get("icon"), "bots": bots,
+                                               "directory": self.can_manage_directory(item)}
                                               for guild, item in allowed.items() if (bots := self.bots(guild))],
                                   "archive": bool(self.config.github_repo and self.config.github_token),
                                   "demo": self.config.demo})

@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock
 
 from aiohttp.test_utils import TestClient, TestServer
 
+from svoycoin.directory_preview import DirectoryPreview
 from svoycoin.panel import Panel, PanelConfig
 from tests.helpers import Fixture
 
@@ -72,3 +73,19 @@ class DashboardHTTPTests(IsolatedAsyncioTestCase):
         await self.client.post(agent, json=inventory, headers=agent_auth)
         reply = await self.client.get(path, headers=self.auth)
         self.assertEqual((await reply.json())["applied"], 1)
+
+    async def test_manage_server_access_does_not_grant_directory_or_cross_guild_access(self):
+        target = "/api/directory/100/roles"
+        self.assertEqual((await self.client.get(target, headers=self.auth)).status, 403)
+        self.assertEqual((await self.client.get("/api/directory/300/roles", headers=self.auth)).status, 404)
+        self.panel.discord.return_value[0].update(owner=True, permissions="8")
+        self.panel.sessions["test-user"]["user"]["id"] = "127001"
+        self.panel.bot.http = DirectoryPreview()
+        self.panel.bot.user = SimpleNamespace(id=127999)
+        response = await self.client.get(target, headers=self.auth)
+        self.assertEqual(response.status, 200)
+        self.assertTrue((await response.json())["can_create"])
+        response = await self.client.put(target + "/101", headers=self.auth, json={"name": "Друзья"})
+        self.assertEqual(response.status, 200)
+        response = await self.client.get(target + "?q=друзья", headers=self.auth)
+        self.assertEqual([role["id"] for role in (await response.json())["items"]], ["101"])

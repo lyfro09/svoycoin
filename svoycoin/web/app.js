@@ -1,3 +1,5 @@
+import { createDirectory } from './directory.js';
+
 const bots = {
   economy: {
     name: 'Экономика', caption: 'Баланс и игры', type: 'СВОИ · ЭКОНОМИКА',
@@ -54,6 +56,7 @@ const api = async (path, options) => {
   if (!request.ok) throw Object.assign(new Error(await request.text()), { status: request.status });
   return request.json();
 };
+const directory = createDirectory(api);
 const settingsPath = () => `/api/settings/${state.guild.id}/${state.bot}`;
 const node = (name, text, cls) => {
   const n = document.createElement(name);
@@ -150,6 +153,7 @@ function nav() {
     icon.replaceChildren(img);
   }
   el('server').value = state.guild.id;
+  el('directory-nav').hidden = !state.guild.directory;
   el('bots').replaceChildren(...Object.keys(bots).filter(bot => state.guild.bots[bot]).map(bot => {
     const info = bots[bot];
     const button = node('button', '', 'bot');
@@ -159,7 +163,7 @@ function nav() {
     const copy = node('span');
     copy.append(node('b', info.name), node('small', info.caption));
     button.append(image, copy);
-    button.addEventListener('click', () => { if (state.bot !== bot && canNavigate()) void open(state.guild, bot); });
+    button.addEventListener('click', () => { if ((state.bot !== bot || state.section) && canNavigate()) void open(state.guild, bot); });
     return button;
   }));
 }
@@ -168,7 +172,9 @@ function canNavigate() {
 }
 async function open(guild, bot = Object.keys(bots).find(key => guild.bots[key])) {
   const load = ++state.loading;
-  Object.assign(state, { guild, bot, data: null, patch: {} });
+  directory.stop();
+  el('content').hidden = false;
+  Object.assign(state, { guild, bot, section: null, data: null, patch: {} });
   nav();
   const info = bots[bot];
   el('crumb-server').textContent = guild.name;
@@ -230,9 +236,25 @@ el('reset').addEventListener('click', () => {
   }
   status();
 });
+function openDirectory(guild, section) {
+  if (!guild.directory) { void open(guild); return; }
+  state.loading++;
+  Object.assign(state, { guild, section, bot: null, data: null, patch: {} });
+  nav();
+  el('content').hidden = true;
+  directory.open(guild, section);
+}
+document.querySelectorAll('[data-directory]').forEach(button => button.addEventListener('click', () => {
+  if (state.guild && state.section !== button.dataset.directory && canNavigate()) {
+    openDirectory(state.guild, button.dataset.directory);
+  }
+}));
 el('server').addEventListener('change', event => {
   const choice = state.servers.find(guild => guild.id === event.target.value);
-  if (choice && canNavigate()) void open(choice);
+  if (choice && canNavigate()) {
+    if (state.section) openDirectory(choice, state.section);
+    else void open(choice);
+  }
   else event.target.value = state.guild.id;
 });
 window.addEventListener('beforeunload', event => {

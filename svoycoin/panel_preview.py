@@ -7,6 +7,7 @@ from time import time
 from types import SimpleNamespace
 
 from .config import Config
+from .directory_preview import DirectoryPreview
 from .panel import Panel, PanelConfig
 from .service import Service
 
@@ -16,7 +17,8 @@ async def run(port):
         config = Config(db=Path(directory) / "preview.sqlite")
         service = Service(config)
         service.storage.migrate()
-        bot = SimpleNamespace(service=service, config=config, get_guild=lambda _: True, is_ready=lambda: True)
+        bot = SimpleNamespace(service=service, config=config, get_guild=lambda _: True, is_ready=lambda: True,
+                              http=DirectoryPreview(), user=SimpleNamespace(id=127999))
         panel = Panel(bot, PanelConfig(f"http://127.0.0.1:{port}", host="127.0.0.1", port=port, demo=True))
         panel.agent_seen = time() + 24 * 3600
         panel.applications["1575296477960474684"] = {
