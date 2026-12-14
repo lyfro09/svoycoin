@@ -8,6 +8,7 @@ from discord import app_commands
 
 from .discord_ui import COMPONENT, BetModal, Control, build_view, modal_values
 from .economy import UserError
+from .giveaway_ui import GiveawayController, Join, register_giveaways
 from .render import Person, RenderData, render, roulette_gif
 from .service import Service
 
@@ -21,24 +22,29 @@ class ClubBot(discord.Client):
         self.service = service if service is not None else Service(config)
         self.tree = app_commands.CommandTree(self)
         self.message_locks = tuple(asyncio.Lock() for _ in range(64))
+        self.giveaways = GiveawayController(self)
+        self.giveaway_task = None
         self.sweeper = None
 
     async def setup_hook(self):
         await asyncio.to_thread(self.service.storage.migrate)
         backlog = await asyncio.to_thread(self.service.expire)
-        self.add_dynamic_items(Control)
+        self.add_dynamic_items(Control, Join)
         if self.config.guild_id:
             guild = discord.Object(self.config.guild_id)
             self.tree.copy_global_to(guild=guild)
             await self.tree.sync(guild=guild)
         else:
             await self.tree.sync()
+        LOG.info("СВОИ: команды /розыгрыш и /рерол синхронизированы")
+        self.giveaway_task = asyncio.create_task(self.giveaways.run(), name="svoycoin-giveaways")
         self.sweeper = asyncio.create_task(self.expiry_loop(backlog), name="svoycoin-expiry")
 
     async def close(self):
-        if self.sweeper:
-            self.sweeper.cancel()
-            await asyncio.gather(self.sweeper, return_exceptions=True)
+        jobs = [job for job in (self.sweeper, self.giveaway_task) if job]
+        for job in jobs:
+            job.cancel()
+        await asyncio.gather(*jobs, return_exceptions=True)
         await super().close()
 
     def lock_for(self, message):
@@ -250,6 +256,7 @@ class ClubBot(discord.Client):
 def create_bot(config, *, service=None):
     bot = ClubBot(config, service=service)
     tree = bot.tree
+    register_giveaways(bot)
 
     @tree.command(name="экономика", description="Открыть экономику СВОИ")
     @app_commands.guild_only()

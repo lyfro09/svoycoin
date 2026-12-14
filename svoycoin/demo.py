@@ -8,7 +8,8 @@ from tempfile import TemporaryDirectory
 from PIL import Image, ImageDraw
 
 from .config import Config
-from .render import Person, RenderData, render, roulette_gif
+from .giveaways import Giveaway
+from .render import Person, RenderData, giveaway_card, render, roulette_gif
 from .service import Service
 
 
@@ -120,6 +121,13 @@ def generate(output: Path, *, extras=False):
         s = open_screen("profile", 102)
         write("02-профиль", s)
         if extras:
+            giveaway = Giveaway(1456738240192804363, 1, 2, 3, "Discord Nitro на месяц", 3,
+                                0, 100000, 0, 0, 0, 147, ())
+            for label, item in (("розыгрыш", giveaway),
+                                ("итоги", replace(giveaway, round_no=1, winners=(1, 3, 7)))):
+                path = output / f"{label}.jpg"
+                path.write_bytes(giveaway_card(item, 6318 if not item.round_no else item.ends))
+                written.append(path)
             s = act(act(s, "settings"), "background", "paper")
             write("настройки", s)
             for i, kind in enumerate(("balance", "daily", "daily", "top", "casino", "divorce", "marriage"), 108):

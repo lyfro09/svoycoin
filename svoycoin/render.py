@@ -63,12 +63,12 @@ def _thread_font(size, face, thread_id):
     return result
 
 
-@lru_cache(maxsize=5)
+@lru_cache(maxsize=6)
 def backdrop(scene):
     with Image.open(ASSETS / f"{scene}.jpg") as art:
         image = ImageOps.fit(art.convert("RGB"), (W, H), Image.Resampling.LANCZOS)
     # Leave the illustrated side bright and fade the text area into dark jade.
-    strength = {"koi": 560, "rooftop": 586, "shrine": 680, "hall": 730, "bridge": 643}[scene]
+    strength = {"koi": 560, "rooftop": 586, "shrine": 680, "hall": 730, "bridge": 643, "gift": 640}[scene]
     mask = Image.new("L", (W, 1))
     mask.putdata([round(236 * (1 - min(1, max(0, (x - strength + 250) / 500))) ** .8)
                   for x in range(W)])
@@ -688,3 +688,63 @@ def render(data: RenderData):
             balance = s.result["balance"]
         c.footer(data.owner, balance, 884 if s.kind in rules.GAMES and s.status != "draft" else 717)
     return c.png()
+
+
+def _prize_lines(prize):
+    """Fit up to 80 characters, including unbroken names, in the title area."""
+    for size in range(66, 17, -2):
+        face = font(size, "bold")
+        if face.getlength(prize) <= 602:
+            return size, [prize]
+        if size > 52:
+            continue
+        lines = []
+        rest = prize
+        while rest and len(lines) < 3:
+            end = len(rest)
+            while end and face.getlength(rest[:end]) > 602:
+                end -= 1
+            if end < len(rest):
+                space = rest.rfind(" ", 0, end+1)
+                if space >= end//2:
+                    end = space
+            lines.append(rest[:end])
+            rest = rest[end:].lstrip()
+        if not rest and len(lines) * (size+6) <= 123:
+            return size, lines
+    return 18, [prize[i:i+27] for i in range(0, len(prize), 27)]
+
+
+def giveaway_card(item, now):
+    c = Canvas(scene="gift")
+    c.header("РОЗЫГРЫШ" if item.round_no < 2 else f"ПЕРЕРОЗЫГРЫШ   /   {item.round_no - 1}")
+    c.text((63, 135), "Приз", 28, MUTED)
+    size, lines = _prize_lines(item.prize)
+    for i, line in enumerate(lines):
+        y = 225 + (i-(len(lines)-1)/2)*(size+6)
+        c.title((60, y), line, size, width=602, fit=True, anchor="lm")
+    c.panel((61, 305, 664, 481), radius=28, jade=True, opacity=185)
+    if not item.round_no:
+        left = max(0, item.ends-now)
+        days, rem = divmod(left, 86400)
+        hours, rem = divmod(rem, 3600)
+        minutes, seconds = divmod(rem, 60)
+        clock = (f"{days} д  " if days else "") + f"{hours:02}:{minutes:02}:{seconds:02}"
+        c.text((93, 330), "До конца", 25, MUTED)
+        c.title((90, 401), clock, 58, ACCENT, anchor="lm", width=540, fit=True)
+        c.bar(93, 451, 540, left/(item.ends-item.started), h=7)
+    else:
+        c.text((93, 344), "Розыгрыш завершён", 27, MUTED)
+        label = "Итоги подведены" if item.winners else "Нет участников"
+        c.title((91, 416), label, 49, ACCENT, anchor="lm", width=540, fit=True)
+    c.line((349, 517, 349, 592))
+    for x, label, value in ((65, "Участников", item.entries),
+                            (392, "Победителей", len(item.winners) if item.round_no else item.slots)):
+        c.text((x, 514), label, 26, MUTED)
+        c.title((x, 572), money(value), 43, width=235, fit=True, anchor="lm")
+    c.line((62, 620, 663, 620))
+    c.text((65, 649), f"ID   {item.message_id}", 23, MUTED)
+    # The countdown is uploaded six times per minute, keep the attachment light.
+    target = BytesIO()
+    c.image.save(target, "JPEG", quality=91, subsampling=0)
+    return target.getvalue()
