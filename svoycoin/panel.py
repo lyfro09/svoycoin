@@ -241,12 +241,13 @@ class Panel:
         return web.json_response(result | {
             "roles": inventory["roles"], "channels": inventory["channels"],
             "applied": result["revision"] if bot == "economy" else inventory["revision"],
+            "online": self.bots(guild).get(bot, {}).get("online", False),
         })
 
     async def save(self, request):
         user, guild, bot, inventory = await self.target(request)
         if bot == "applications" and time() - self.agent_seen >= 40:
-            raise web.HTTPServiceUnavailable(text="Бот заявок не на связи. Попробуйте после подключения.")
+            raise web.HTTPServiceUnavailable(text="Антикраш не на связи. Попробуйте после подключения.")
         try:
             data = await request.json()
             if not isinstance(data, dict):
@@ -257,6 +258,8 @@ class Panel:
             raise web.HTTPConflict(text=str(error)) from error
         except (ValueError, TypeError) as error:
             raise web.HTTPBadRequest(text=str(error)) from error
+        if self.config.demo and bot == "applications":
+            inventory["revision"] = revision
         return web.json_response({"revision": revision})
 
     async def agent(self, request):

@@ -26,8 +26,8 @@ const bots = {
     ],
   },
   applications: {
-    name: 'Бот заявок', caption: 'Заявки и автоматизация', type: 'СВОИ · ЗАЯВКИ',
-    description: 'Управляй приёмом заявок, автовыдачей ролей и голосовыми.',
+    name: 'Антикраш', caption: 'Защита и автоматизация', type: 'СВОИ · АНТИКРАШ',
+    description: 'Управляй заявками, ролями, голосовыми комнатами и журналом.',
     summary: 'Бот получает изменения с панели автоматически.',
     groups: [
       ['Приём заявок', 'Автоматическое одобрение запросов на вступление.', [
@@ -186,6 +186,7 @@ async function open(guild, bot = Object.keys(bots).find(key => guild.bots[key]))
     const data = await api(settingsPath());
     if (load !== state.loading) return;
     state.data = data;
+    updateConnection(data.online);
     drawForm();
   } catch (error) {
     if (load === state.loading) notice(error.message);
@@ -261,6 +262,7 @@ async function start() {
       const path = settingsPath();
       const next = await api(path).catch(() => null);
       if (!next || state.saving || Object.keys(state.patch).length || path !== settingsPath()) return;
+      updateConnection(next.online);
       if (next.revision !== state.data.revision) {
         state.data = next;
         drawForm();
